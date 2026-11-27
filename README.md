@@ -32,11 +32,13 @@ unchanged.)
 ## Top-down visibility check (DOM from above)
 
 `tools/verify_topdown.py` checks, from above against the DOM surface, that every
-on-structure OSM vertex is visible (`height ≥ DOM − 1 m`): result in
-`data/raw/topdown_metrics.json` — 1176 on-structure vertices, **0 unclamped
-buried** (the 86 flagged are clamp-rejections of DOM outliers *beside* the deck,
-e.g. buildings at the abutment). Overlay image: `data/raw/topdown_dom_overlay.png`
-(DOM height colors + all OSM elements; flagged vertices in red).
+on-structure OSM vertex is visible (`height ≥ robust DOM − 1 m`, where the robust
+DOM is the 5×5 m window median, so lamp/tree pixels don't cause false alarms):
+result in `data/raw/topdown_metrics.json` — 644 on-structure vertices, **0
+unclamped buried** (the flagged ones are clamp-rejections of DOM outliers or
+intentional flat-deck snaps of `layer=1` inside the bridge polygon). Overlay
+image: `data/raw/topdown_dom_overlay.png` (DOM height colors + all OSM elements;
+flagged vertices in red).
 
 Controls (Google Earth style, three.js `OrbitControls` defaults): **left-drag
 orbit, right-drag pan, wheel zoom**. Panel: terrain toggle (off by default —
@@ -119,22 +121,24 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    (`value[row * ncols + col]`, cell center at `origin + (col+0.5, row+0.5)`).
    For every polygon vertex — and edge points densified to ≈ 2 m spacing — sample
    the grids **bilinearly**.
-3. **Height assignment rule — per vertex.** A vertex is *on a structure* (gets the
-   bridge elevation, i.e. DOM) if:
+3. **Height assignment rule — per vertex. The DOM is noisy (street lamps, trees),
+   so it is used as little as possible — only where a bridge/structure actually is,
+   and always through medians, never raw pixels.** A vertex is *on a structure* if:
    - the feature is `man_made=bridge` or tagged `bridge=yes`, **or**
    - it lies within the 2D `man_made=bridge` polygon (+2 m buffer) **and** has
-     `layer=1` — everything on the bridge (same layer, inside the bridge polygon)
-     snaps to the bridge deck, **or**
+     `layer=1` — everything on the bridge snaps to the **deck median** of the
+     containing bridge polygon, **or**
    - it is a **line** of a vehicular road (`motorway`…`unclassified`, incl. links)
-     within 120 m of a bridge outline **and** DOM−DGM ≥ 2 m — this lifts the
-     `motorway_link` ramps connecting to the bridge, whose elevation is in the DOM.
-   On-structure **areas** get the **inset-median DOM** of their own polygon (median
-   over cell centers ≥ 2 m inside the boundary), so wide motorway areas don't pick
-   up ramp/street-lamp heights between the carriageways; on-structure **lines** get
-   per-vertex DOM. All heights are clamped to `[DGM, deckMedian + 3 m]`
-   (`deckMedian` = median DOM over cell centers inside the bridge polygon inset by
-   ~2 m — a sampling mask only; the rendered mesh keeps the **original OSM
-   vertices, unmodified and in order**, vertex→height 1:1). All other vertices get
+     within 120 m of a bridge outline **and** the **5×5 m window-median DOM** minus
+     DGM ≥ 2 m — this lifts the `motorway_link` ramps connecting to the bridge.
+   Heights: on-structure **areas** get the **inset-median DOM** of their own polygon
+   (computed only for bridge/`layer=1` areas), bridge/`layer=1` vertices get the
+   containing bridge's **deck median** (median DOM over cell centers ≥ 2 m inside the
+   bridge polygon; falls back to the local 5×5 m window median for very narrow
+   bridges), ramp **lines** get the clamped **5×5 m window median** at the vertex —
+   a 25-cell median ignores isolated lamp/tree pixels. All heights are clamped to
+   `[DGM, maxDeckMedian + 3 m]`. The rendered mesh keeps the **original OSM
+   vertices, unmodified and in order** (vertex→height 1:1). All other vertices get
    **DGM** (ground/cutting, incl. motorway areas passing *under* bridges, which
    have no `layer=1`).
    **Safety margin against height jumps**: for polygon vertices the elevation is

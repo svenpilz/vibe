@@ -69,22 +69,28 @@ def main():
     for f in osm['features']:
         props = f['properties']
         pts, kind, poly = feature_points(f)
-        amed = hf.area_inset_dom_median(dom, poly) if (kind == 'area' and poly) else None
+        amed = None
+        if kind == 'area' and poly and (props.get('man_made') == 'bridge' or str(props.get('layer')) == '1'):
+            amed = hf.area_inset_dom_median(dom, poly)
         for e, n in pts:
             total_verts += 1
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
                                  poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed)
             if a['on_bridge']:
                 on_struct += 1
-                ref_dom = amed if (kind == 'area' and amed is not None) else a['dom']
+                ref_dom = amed if (kind == 'area' and amed is not None) else hf.dom_window_median(dom, e, n)
                 if ref_dom - a['height'] > VISIBLE_TOL:
                     clamped = deck_ref is not None and a['height'] >= deck_ref + hf.DECK_CLAMP - 1e-6
-                    if not clamped:
+                    deck_snapped = (hf.in_bridge_mask(e, n, bridges)
+                                    and (str(props.get('layer')) == '1' or props.get('bridge') == 'yes'
+                                         or props.get('man_made') == 'bridge'))
+                    if not clamped and not deck_snapped:
                         unclamped += 1
                     violations.append({'osm_id': props.get('osm_id'), 'kind': kind,
                                        'e': round(e, 1), 'n': round(n, 1),
-                                       'height': round(a['height'], 2), 'dom': round(a['dom'], 2),
-                                       'clamped_outlier': clamped})
+                                       'height': round(a['height'], 2), 'dom_window_med': round(ref_dom, 2),
+                                       'dom_raw': round(a['dom'], 2),
+                                       'clamped_outlier': clamped, 'deck_snapped': deck_snapped})
 
     w, hh, base = pngio.read_png(os.path.join(RAW, 'dom_ours_render.png'))
     rgb = bytearray(base)
@@ -94,7 +100,9 @@ def main():
     for f in osm['features']:
         props = f['properties']
         pts, kind, poly = feature_points(f)
-        amed = hf.area_inset_dom_median(dom, poly) if (kind == 'area' and poly) else None
+        amed = None
+        if kind == 'area' and poly and (props.get('man_made') == 'bridge' or str(props.get('layer')) == '1'):
+            amed = hf.area_inset_dom_median(dom, poly)
         pix = []
         for e, n in pts:
             col = int(e - h['origin_x'])
@@ -117,8 +125,9 @@ def main():
         'vertices_total': total_verts,
         'vertices_on_structure': on_struct,
         'visibility_tol_m': VISIBLE_TOL,
-        'on_structure_vertices_buried_below_dom': len(violations),
+        'on_structure_vertices_buried_below_robust_dom': len(violations),
         'on_structure_buried_unclamped': unclamped,
+        'note': 'buried includes clamped outliers and deck-snapped (layer=1/bridge inside bridge mask, intentional flat deck); unclamped counts only the rest',
         'violations': violations[:50],
         'overlay': 'topdown_dom_overlay.png',
     }

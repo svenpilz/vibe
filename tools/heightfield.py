@@ -157,15 +157,20 @@ def dist_to_bridge_outline(x, y, bridge_polys):
     return min(dist_to_poly_edges(x, y, poly) for poly in bridge_polys)
 
 
-def on_structure(e, n, props, dgm, dom, bridge_polys, kind='line'):
+def dom_window_median(dom_grid, e, n, r=2):
+    vals = [sample(dom_grid, e + de, n + dn) for dn in range(-r, r + 1) for de in range(-r, r + 1)]
+    vals.sort()
+    return vals[len(vals) // 2]
+
+
+def on_structure(e, n, props, dgm, dom_gate, bridge_polys, kind='line'):
     if props.get('man_made') == 'bridge' or props.get('bridge') == 'yes':
         return True
     if in_bridge_mask(e, n, bridge_polys) and str(props.get('layer')) == '1':
         return True
     if kind != 'line':
         return False
-    diff = dom - dgm
-    if diff < STRUCT_DIFF:
+    if dom_gate - dgm < STRUCT_DIFF:
         return False
     cls = props.get('highway') or props.get('area:highway')
     if cls in VEHICULAR and dist_to_bridge_outline(e, n, bridge_polys) <= RAMP_RADIUS:
@@ -249,6 +254,13 @@ def inset_sample_point(e, n, poly, margin=POLY_SAMPLE_MARGIN):
     return e, n
 
 
+def deck_at(e, n, bridge_polys, deck_med):
+    for i, poly in enumerate(bridge_polys):
+        if point_in_poly(e, n, poly):
+            return deck_med[i]
+    return None
+
+
 def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER,
                   poly=None, kind='line', area_dom_med=None):
     se, sn = (e, n)
@@ -256,14 +268,30 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
         se, sn = inset_sample_point(e, n, poly)
     dgm = sample(dgm_grid, se, sn)
     dom = sample(dom_grid, se, sn)
-    if on_structure(e, n, props, dgm, dom, bridge_polys, kind=kind):
-        med = max((m for m in deck_med if m is not None), default=None)
-        top = dom
-        if kind == 'area' and area_dom_med is not None:
-            top = area_dom_med
-        if med is not None:
-            top = min(max(top, dgm), med + DECK_CLAMP)
-        else:
-            top = max(top, dgm)
-        return {'height': top, 'dgm': dgm, 'dom': dom, 'on_bridge': True}
-    return {'height': dgm, 'dgm': dgm, 'dom': dom, 'on_bridge': False}
+    props = props or {}
+    bridge_tag = props.get('man_made') == 'bridge' or props.get('bridge') == 'yes'
+    l1 = (not bridge_tag) and in_bridge_mask(e, n, bridge_polys, buffer_m) and str(props.get('layer')) == '1'
+    dom_med = None
+    if kind == 'line' and not bridge_tag:
+        cls = props.get('highway') or props.get('area:highway')
+        if cls in VEHICULAR and dist_to_bridge_outline(e, n, bridge_polys) <= RAMP_RADIUS:
+            dom_med = dom_window_median(dom_grid, se, sn)
+    dom_gate = dom_med if dom_med is not None else dgm - 1.0
+    if not on_structure(e, n, props, dgm, dom_gate, bridge_polys, kind=kind):
+        return {'height': dgm, 'dgm': dgm, 'dom': dom, 'on_bridge': False}
+    med = max((m for m in deck_med if m is not None), default=None)
+    if dom_med is not None and not bridge_tag and not l1:
+        top = dom_med
+    elif kind == 'area' and area_dom_med is not None:
+        top = area_dom_med
+    elif bridge_tag or l1:
+        top = deck_at(e, n, bridge_polys, deck_med)
+        if top is None:
+            top = dom_window_median(dom_grid, se, sn)
+    else:
+        top = dom_window_median(dom_grid, se, sn)
+    if med is not None:
+        top = min(max(top, dgm), med + DECK_CLAMP)
+    else:
+        top = max(top, dgm)
+    return {'height': top, 'dgm': dgm, 'dom': dom, 'on_bridge': True}

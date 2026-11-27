@@ -124,8 +124,43 @@ class TestSampler(unittest.TestCase):
         self.assertTrue(hf.point_in_poly(sx, sy, poly), 'inset sample point must stay inside the polygon')
         self.assertGreater(hf.dist_to_poly_edges(sx, sy, poly), hf.dist_to_poly_edges(v[0], v[1], poly))
         a_in = hf.assign_height(self.dgm, self.dom, v[0], v[1], bridge['properties'], self.bridges, self.deck_med, poly=poly)
-        expected = hf.sample(self.dom, sx, sy)
-        self.assertAlmostEqual(a_in['height'], min(max(expected, a_in['dgm']), max(m for m in self.deck_med if m) + hf.DECK_CLAMP), places=3)
+        med = max(m for m in self.deck_med if m is not None)
+        self.assertAlmostEqual(a_in['height'], min(max(med, a_in['dgm']), med + hf.DECK_CLAMP), places=3,
+                               msg='bridge-tagged vertex snaps to the deck median, not raw DOM (lamp/tree-proof)')
+
+    def test_ramp_rule_uses_window_median_not_raw_dom(self):
+        f = self.way(4463288)
+        p = f['properties']
+        verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+        e, n = min(verts, key=lambda v: abs(v[0] - 387046.8))
+        a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med)
+        self.assertTrue(a['on_bridge'])
+        med = max(m for m in self.deck_med if m is not None)
+        wmed = hf.dom_window_median(self.dom, e, n)
+        self.assertAlmostEqual(a['height'], min(max(wmed, a['dgm']), med + hf.DECK_CLAMP), places=3,
+                               msg='ramp height must be the clamped 5x5 m DOM window median')
+
+    def test_lamp_spike_does_not_trigger_ramp_rule(self):
+        h = self.dom[0]
+        found = 0
+        for row in range(0, h['nrows'], 2):
+            for col in range(0, h['ncols'], 2):
+                e = h['origin_x'] + col + 0.5
+                n = h['origin_y'] + row + 0.5
+                if hf.dist_to_bridge_outline(e, n, self.bridges) > hf.RAMP_RADIUS:
+                    continue
+                dgm = hf.sample(self.dgm, e, n)
+                raw = hf.sample(self.dom, e, n)
+                wmed = hf.dom_window_median(self.dom, e, n)
+                if raw - dgm >= hf.STRUCT_DIFF and wmed - dgm < hf.STRUCT_DIFF:
+                    a = hf.assign_height(self.dgm, self.dom, e, n, {'highway': 'motorway'},
+                                         self.bridges, self.deck_med)
+                    self.assertFalse(a['on_bridge'],
+                                     'isolated DOM spike (lamp/tree pixel) must not trigger on-structure')
+                    found += 1
+                    if found >= 3:
+                        return
+        self.assertGreater(found, 0, 'expected to find isolated DOM spikes near the bridge')
 
     def test_motorway_areas_under_bridge_not_lifted(self):
         for f in self.osm['features']:

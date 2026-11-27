@@ -46,7 +46,8 @@ for (const f of osm.features) {
   const isLine = 'highway' in p && f.geometry.type === 'LineString';
   if (!isArea && !isLine) continue;
   try {
-    const geos = isArea ? osm3d.buildPolygonGeometry(f, assign, { colorFor }) : osm3d.buildLineGeometry(f, assign, { colorFor });
+    const opts = { colorFor, areaMedian: (poly) => osm3d.areaInsetDomMedian(domS, { header: domH, values: domVals }, poly) };
+    const geos = isArea ? osm3d.buildPolygonGeometry(f, assign, opts) : osm3d.buildLineGeometry(f, assign, opts);
     if (!geos) { errors.push(`null ${p.osm_id}`); continue; }
     for (const g of geos) {
       g.computeBoundingBox();
@@ -68,10 +69,16 @@ if (errors.length) fail.push(`build errors: ${errors.join('; ')}`);
 if (nArea !== 525) fail.push(`areas ${nArea} != 525 (523 area:highway + 2 bridge)`);
 if (nLine !== 1442) fail.push(`lines ${nLine} != 1442`);
 if (nBridge !== 2) fail.push(`bridge features ${nBridge} != 2`);
-const deckTops = bridge.filter(b => b.maxY > 50);
-if (bridge.length !== 4 || deckTops.length !== 2) fail.push(`bridge meshes wrong: ${JSON.stringify(bridge)}`);
+const decks = bridge.filter(b => !b.wall);
 const walls = bridge.filter(b => b.wall);
-if (walls.length !== 2) fail.push(`expected 2 bridge wall meshes, got ${walls.length}`);
+if (bridge.length !== 4 || decks.length !== 2 || walls.length !== 2) fail.push(`bridge meshes wrong: ${JSON.stringify(bridge)}`);
+for (const d of decks) {
+  if (d.maxY <= 45) fail.push(`bridge deck too low: maxY ${d.maxY}`);
+  const w = walls.find(x => x.id === d.id);
+  if (!w || Math.abs(w.maxY - d.maxY) > 0.01 || w.minY > d.maxY - 1.5) {
+    fail.push(`bridge wall must start at the deck and drop ~2 m, not to the ground: ${JSON.stringify(w)}`);
+  }
+}
 for (const w of walls) {
   const f = osm.features.find(x => x.properties.osm_id === w.id);
   const ring = osm3d.projectRing(f.geometry.coordinates[0]);

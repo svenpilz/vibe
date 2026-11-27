@@ -77,12 +77,20 @@ export function distToBridgeOutline(x, z, bridgePolys) {
   return best;
 }
 
-export function onStructure(x, z, props, dgm, dom, bridgePolys, kind = 'line') {
+export function domWindowMedian(domSampler, e, n, r = 2) {
+  const vals = [];
+  for (let dn = -r; dn <= r; dn++) {
+    for (let de = -r; de <= r; de++) vals.push(domSampler(e + de, n + dn));
+  }
+  vals.sort((a, b) => a - b);
+  return vals[vals.length >> 1];
+}
+
+export function onStructure(x, z, props, dgm, domGate, bridgePolys, kind = 'line') {
   if (props['man_made'] === 'bridge' || props.bridge === 'yes') return true;
   if (inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1') return true;
   if (kind !== 'line') return false;
-  const diff = dom - dgm;
-  if (diff < STRUCT_DIFF) return false;
+  if (domGate - dgm < STRUCT_DIFF) return false;
   const cls = props.highway ?? props['area:highway'];
   if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) return true;
   return false;
@@ -157,6 +165,13 @@ export function deckMedians(domSampler, domGrid, bridgePolys) {
   });
 }
 
+function deckAt(x, z, bridgePolys, deckMed) {
+  for (let i = 0; i < bridgePolys.length; i++) {
+    if (pointInPoly(x, z, bridgePolys[i])) return deckMed[i];
+  }
+  return undefined;
+}
+
 export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
@@ -164,16 +179,32 @@ export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed)
     const se = sampleOverride ? sampleOverride[0] : e;
     const sn = sampleOverride ? sampleOverride[1] : n;
     const dgm = dgmSampler(se, sn);
-    const dom = domSampler(se, sn);
     const x = e - ORIGIN[0];
     const z = n - ORIGIN[1];
-    if (onStructure(x, z, props || {}, dgm, dom, bridgePolys, kind)) {
-      let top = (kind === 'area' && areaMed !== null && areaMed !== undefined) ? areaMed : dom;
-      if (deckRef !== null) top = Math.min(Math.max(top, dgm), deckRef + DECK_CLAMP);
-      else top = Math.max(top, dgm);
-      return { height: top, dgm, dom, onBridge: true };
+    props = props || {};
+    const bridgeTag = props['man_made'] === 'bridge' || props.bridge === 'yes';
+    const l1 = inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1';
+    let domMed = null;
+    if (kind === 'line' && !bridgeTag) {
+      const cls = props.highway ?? props['area:highway'];
+      if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) {
+        domMed = domWindowMedian(domSampler, se, sn);
+      }
     }
-    return { height: dgm, dgm, dom, onBridge: false };
+    const dom = domSampler(se, sn);
+    if (!onStructure(x, z, props, dgm, domMed !== null ? domMed : dgm - 1, bridgePolys, kind)) {
+      return { height: dgm, dgm, dom, onBridge: false };
+    }
+    let top;
+    if (domMed !== null && !bridgeTag && !l1) top = domMed;
+    else if (kind === 'area' && areaMed !== null && areaMed !== undefined) top = areaMed;
+    else if (bridgeTag || l1) {
+      top = deckAt(x, z, bridgePolys, deckMed);
+      if (top === null || top === undefined) top = domWindowMedian(domSampler, se, sn);
+    } else top = domWindowMedian(domSampler, se, sn);
+    if (deckRef !== null) top = Math.min(Math.max(top, dgm), deckRef + DECK_CLAMP);
+    else top = Math.max(top, dgm);
+    return { height: top, dgm, dom, onBridge: true };
   };
 }
 
@@ -222,7 +253,7 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const ring = projectRing(rings[0]);
   const contour = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length);
   const pts = contour.map(([x, z]) => new THREE.Vector2(x, z));
-  const areaMed = opts.areaMedian ? opts.areaMedian(contour) : null;
+  const areaMed = opts.areaMedian && (isBridge || String(props.layer) === '1') ? opts.areaMedian(contour) : null;
   const heights = contour.map(([x, z]) => {
     const [sx, sz] = insetSamplePoint(x, z, contour);
     return assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties, [sx + ORIGIN[0], sz + ORIGIN[1]], areaMed, 'area');
