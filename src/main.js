@@ -34,7 +34,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-const state = { terrain: 'dgm', heightColors: true, showLines: true, showAreas: true };
+const state = { terrain: 'none', heightColors: true, showLines: true, showAreas: true };
 
 let grids = {};
 let samplers = {};
@@ -122,7 +122,9 @@ function refreshTerrain() {
     scene.remove(terrainMesh);
     terrainMesh.geometry.dispose();
     terrainMesh.material.dispose();
+    terrainMesh = null;
   }
+  if (state.terrain === 'none') return;
   terrainMesh = buildTerrain(state.terrain);
   scene.add(terrainMesh);
 }
@@ -162,7 +164,8 @@ function rebuildOsm() {
     }
   }
   scene.add(osmGroup);
-  statusEl.textContent = `terrain ${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'}) | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines}${nErrors ? ` | build errors ${nErrors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
+  const terrainLabel = state.terrain === 'none' ? 'off' : `${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'})`;
+  statusEl.textContent = `terrain ${terrainLabel} | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines}${nErrors ? ` | build errors ${nErrors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
 }
 
 const raycaster = new THREE.Raycaster();

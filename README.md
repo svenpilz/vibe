@@ -39,8 +39,10 @@ e.g. buildings at the abutment). Overlay image: `data/raw/topdown_dom_overlay.pn
 (DOM height colors + all OSM elements; flagged vertices in red).
 
 Controls (Google Earth style, three.js `OrbitControls` defaults): **left-drag
-orbit, right-drag pan, wheel zoom**. Panel: terrain DGM/DOM toggle, height-color
-mode (official palette), area/line toggles; hover shows DGM/DOM at the cursor.
+orbit, right-drag pan, wheel zoom**. Panel: terrain toggle (off by default —
+plain background color; optional DGM or DOM terrain mesh), height-color
+mode (official palette), area/line toggles; hover shows DGM/DOM at the cursor
+when the terrain is visible.
 
 Tests (run before every push):
 
@@ -145,8 +147,9 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
 4. **Meshing (three.js).** Polygons → `THREE.Shape` → triangulated top face with
    per-vertex z + wall quads for bridges. `highway=*` lines → thin ribbons along
    the line at the per-vertex sampled height. The DGM grid becomes a displaced
-   terrain mesh (600×600 cells) with simple hillshade vertex colors; a toggle
-   switches the terrain between DGM and DOM. Draw order by OSM `layer` tag
+   terrain mesh (600×600 cells) with simple hillshade vertex colors; hidden by
+   default (generic background), a toggle switches it between DGM and DOM. Draw
+   order by OSM `layer` tag
    (bridge `layer=1` last/on top); ground surfaces get a +0.1 m offset to avoid
    z-fighting with the terrain.
 5. **Window/edge robustness.** The 600×600 m raster window is authoritative:
