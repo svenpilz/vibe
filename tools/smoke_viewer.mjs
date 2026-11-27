@@ -36,8 +36,11 @@ function makeSampler(header, values) {
 
 const dgmS = makeSampler(dgmH, dgmVals), domS = makeSampler(domH, domVals);
 const domGrid = { header: domH, values: domVals };
+const learnedH = JSON.parse(readFileSync(join(repo, 'data/dom_object_mask.json'), 'utf8'));
+const learnedMask = new Uint8Array(readFileSync(join(repo, 'data/dom_object_mask.bin')).buffer);
 const domMask = osm3d.buildDomMask(objs, domGrid);
-const maskFn = (e, n) => osm3d.maskAt(domMask, domH, e, n);
+const maskFn = (e, n) => osm3d.maskAt(domMask, domH, e, n) || osm3d.maskAt(learnedMask, learnedH, e, n);
+const learnedCells = learnedMask.reduce((a, b) => a + b, 0);
 const bridgePolys = osm3d.buildBridgePolys(osm);
 const deckMed = osm3d.deckMedians(domS, domGrid, bridgePolys, maskFn);
 const assign = osm3d.makeHeightAssigner(dgmS, domS, bridgePolys, deckMed, maskFn);
@@ -73,6 +76,7 @@ for (const f of renderFeatures) {
 const northPt = osm3d.projectRing([[13.337387, 52.472]])[0];
 const eastPt = osm3d.projectRing([[13.345, 52.467178]])[0];
 const fail0 = [];
+if (learnedCells < 100000) fail0.push(`learned object mask suspiciously small: ${learnedCells}`);
 if (!(northPt[1] < -400)) fail0.push(`north must map to -z, got ${JSON.stringify(northPt)}`);
 if (!(eastPt[0] > 400)) fail0.push(`east must map to +x, got ${JSON.stringify(eastPt)}`);
 const maskedCells = domMask.reduce((a, b) => a + b, 0);

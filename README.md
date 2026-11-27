@@ -149,7 +149,20 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    from `diameter`/`width` tags, else 3 m, capped at 8 m; `tree_row` lines masked
    along the line) are **excluded entirely** from all DOM aggregations
    (`buildDomMask` over `osm_objects_friedenauer_bruecke.geojson`, 10,703 cells
-   masked), so objects known to OSM can never lift a surface. All heights are clamped to
+   masked), so objects known to OSM can never lift a surface. On top of that, a
+   **learned object mask** (`tools/learn_dom_mask.py`, needs numpy+sklearn):
+   a random forest over 7×7 m DOM-window features (DOM−DGM, Laplacian, window
+   std/range, radial height correlation, structure-tensor anisotropy, max
+   gradient) trained on OSM-derived labels — lamp/tree cells = "object bump",
+   bridge-deck + `layer=1` cells = "road surface" — CV AUC **0.9995**; it
+   predicts an object mask for all elevated cells (`data/dom_object_mask.bin`,
+   183k cells; bridge-deck cells cleared). The viewer ORs both masks. Open
+   pretrained alternatives researched: nDSM raster segmentation models exist
+   (e.g. Hugging Face `mvdelibas/ndsm-building-vegetation-seg-yolo11s`,
+   YOLO11-seg on height-above-ground rasters — closest fit for 1 m DOM rasters),
+   plus DeepDEM (DSM→DTM), OpenPointClass / IGN FRACTAL-Myria3D (point clouds).
+   Our small tabular classifier was preferred: labels come from our own OSM
+   extract, it runs offline, and ships as a plain bitmap. All heights are clamped to
    `[DGM, maxDeckMedian + 3 m]`. The rendered mesh keeps the **original OSM
    vertices, unmodified and in order** (vertex→height 1:1). All other vertices get
    **DGM** (ground/cutting, incl. motorway areas passing *under* bridges, which
@@ -182,7 +195,10 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
 7. **Viewer.** Static page (no build step), three.js vendored locally.
    **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
    defaults: left-drag orbits/rotates around the target, right-drag pans,
-   mouse wheel zooms (dolly); middle-drag pans as well. OSM surfaces use an
+   mouse wheel zooms (dolly); middle-drag pans as well. Terrain radio: off /
+   DGM / DOM / **DOM filtered** — the filtered view shows the DOM with all
+   masked (lamp/tree + learned object) cells replaced by the DGM, i.e. the
+   filtered elevation field. OSM surfaces use an
    **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
    fake "shadow") with a procedural **asphalt texture** (world-anchored UVs,
    4 m repeat, high-contrast noise, multiplied with the per-class vertex

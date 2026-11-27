@@ -17,6 +17,19 @@ export async function loadGrid(base) {
   return { header, values: new Float32Array(buf) };
 }
 
+export async function loadU8(base) {
+  const [header, buf] = await Promise.all([
+    loadJson(`${base}.json`),
+    fetch(`${base}.bin`).then((r) => {
+      if (!r.ok) throw new Error(`${base}.bin: HTTP ${r.status}`);
+      return r.arrayBuffer();
+    }),
+  ]);
+  const n = header.ncols * header.nrows;
+  if (buf.byteLength !== n) throw new Error(`${base}.bin: expected ${n} bytes, got ${buf.byteLength}`);
+  return { header, values: new Uint8Array(buf) };
+}
+
 export function makeSampler(grid) {
   const h = grid.header;
   const vals = grid.values;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { loadGrid, loadJson, makeSampler, makeLut } from './grid.js';
+import { loadGrid, loadJson, loadU8, makeSampler, makeLut } from './grid.js';
 import {
   ORIGIN, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
@@ -196,7 +196,9 @@ function rebuildOsm() {
     }
   }
   scene.add(osmGroup);
-  const terrainLabel = state.terrain === 'none' ? 'off' : `${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'})`;
+  const terrainLabel = state.terrain === 'none' ? 'off'
+    : state.terrain === 'domf' ? `DOM filtered (height colors ${state.heightColors ? 'on' : 'off'})`
+    : `${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'})`;
   statusEl.textContent = `terrain ${terrainLabel} | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines}${nErrors ? ` | build errors ${nErrors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
 }
 
@@ -245,11 +247,12 @@ function wireUi() {
 (async () => {
   try {
     wireUi();
-    const [dgm, dom, osmData, objData, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dom, osmData, objData, learnedMask, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_friedenauer_bruecke'),
       loadGrid('data/dom_friedenauer_bruecke'),
       loadJson('data/osm_friedenauer_bruecke.geojson'),
       loadJson('data/osm_objects_friedenauer_bruecke.geojson'),
+      loadU8('data/dom_object_mask'),
       loadJson('data/raw/dom_height_lut.json'),
       loadJson('data/raw/dgm_height_lut.json'),
     ]);
@@ -259,7 +262,16 @@ function wireUi() {
     osm = osmData;
     renderFeatures = dedupeAreas(osm.features);
     const domMask = buildDomMask(objData, dom);
-    maskFn = (e, n) => maskAt(domMask, dom.header, e, n);
+    maskFn = (e, n) => maskAt(domMask, dom.header, e, n) || maskAt(learnedMask.values, learnedMask.header, e, n);
+    const domfValues = new Float32Array(dom.values.length);
+    for (let i = 0; i < dom.values.length; i++) {
+      domfValues[i] = maskAt(learnedMask.values, learnedMask.header,
+        dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize,
+        dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize) ? dgm.values[i] : dom.values[i];
+    }
+    grids.domf = { header: dom.header, values: domfValues };
+    samplers.domf = makeSampler(grids.domf);
+    luts.domf = luts.dom;
     bridgePolys = buildBridgePolys(osm);
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
     assign = makeHeightAssigner(samplers.dgm, samplers.dom, bridgePolys, deckMed, maskFn);

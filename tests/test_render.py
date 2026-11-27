@@ -316,6 +316,48 @@ class TestSampler(unittest.TestCase):
                 self.assertLess(inter, 0.9 * min(len(rings[i]), len(rings[j])),
                                 'no two rendered area rings may be coincident')
 
+    def test_learned_object_mask_artifact(self):
+        header, learned = hf.load_learned_mask()
+        self.assertEqual(header['ncols'] * header['nrows'], len(learned))
+        self.assertGreater(sum(learned), 100000, 'learned mask should cover many object cells')
+        with open(os.path.join(RAW, '..', 'dom_object_mask.json'), encoding='utf-8') as f:
+            meta = json.load(f)
+        self.assertGreater(meta['cv_auc'], 0.95, 'classifier should separate objects from roads well')
+        self.assertEqual(meta['confusion']['fp'], 0, 'no road/deck cell may be classified as object')
+        combined = hf.combined_dom_mask(self.dom, hf.load_objects())
+        h = self.dom[0]
+        # bridge deck + layer=1 cells must never be masked
+        for f in self.osm['features']:
+            p = f['properties']
+            if p.get('man_made') != 'bridge' and not (str(p.get('layer')) == '1' and 'area:highway' in p):
+                continue
+            for ring in hf.geojson_rings(f):
+                poly = hf.project_ring(ring)
+                v = poly[len(poly) // 2]
+                self.assertFalse(hf.mask_at(combined, h, v[0], v[1]),
+                                 'deck/layer=1 cell must not be masked')
+        # a lamp cell must be masked (geometric guarantee)
+        objects = hf.load_objects()
+        def in_window(e, n):
+            return (h['origin_x'] <= e < h['origin_x'] + h['ncols'] * h['cellsize']
+                    and h['origin_y'] <= n < h['origin_y'] + h['nrows'] * h['cellsize'])
+        lamp = next(f for f in objects['features']
+                    if f['properties'].get('highway') == 'street_lamp'
+                    and in_window(*hf.wgs84_to_utm33(f['geometry']['coordinates'][1], f['geometry']['coordinates'][0])))
+        e, n = hf.wgs84_to_utm33(lamp['geometry']['coordinates'][1], lamp['geometry']['coordinates'][0])
+        self.assertTrue(hf.mask_at(combined, h, e, n), 'lamp cell must be masked')
+        # ramp-signal vertices of the links must not be masked
+        for wid in (4463288, 59156126):
+            f = self.way(wid)
+            for lon, lat in f['geometry']['coordinates']:
+                e, n = hf.wgs84_to_utm33(lat, lon)
+                if hf.dist_to_bridge_outline(e, n, self.bridges) > hf.RAMP_RADIUS:
+                    continue
+                if hf.dom_window_median(self.dom, e, n, mask=self.mask) - hf.sample(self.dgm, e, n) < hf.STRUCT_DIFF:
+                    continue
+                self.assertFalse(hf.mask_at(combined, h, e, n),
+                                 f'ramp-signal vertex of link {wid} must not be masked')
+
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
             m = json.load(f)

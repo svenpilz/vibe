@@ -43,6 +43,24 @@ def load_objects():
         return json.load(f)
 
 
+def load_learned_mask():
+    """Learned object mask (tools/learn_dom_mask.py): uint8 grid, 1 = predicted object bump."""
+    with open(os.path.join(DATA, 'dom_object_mask.json'), encoding='utf-8') as f:
+        header = json.load(f)
+    with open(os.path.join(DATA, 'dom_object_mask.bin'), 'rb') as f:
+        raw = f.read()
+    n = header['ncols'] * header['nrows']
+    assert len(raw) == n
+    return header, bytearray(struct.unpack(f'<{n}B', raw))
+
+
+def combined_dom_mask(dom_grid, objects):
+    """Geometric lamp/tree mask OR learned object mask."""
+    geom = build_dom_mask(dom_grid, objects)
+    header, learned = load_learned_mask()
+    return bytearray(a | b for a, b in zip(geom, learned))
+
+
 def object_radius(props):
     if props.get('highway') == 'street_lamp':
         return 2.0
