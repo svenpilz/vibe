@@ -47,6 +47,8 @@ let terrainMesh = null;
 let osmGroup = new THREE.Group();
 let maskFn = null;
 let renderFeatures = null;
+let geomMaskGrid = null;
+let learnedMaskGrid = null;
 
 const CLASS_COLORS = {
   bridge: [0.75, 0.75, 0.78],
@@ -121,6 +123,9 @@ function buildTerrain(name) {
       if (lut) {
         const cc = lut(v === h.nodata ? 0 : v);
         c = [cc[0] / 255, cc[1] / 255, cc[2] / 255];
+      }
+      if (name === 'domf' && maskFn && maskFn(e, n)) {
+        c = [0, 0, 0];
       }
       colors[i * 3] = c[0];
       colors[i * 3 + 1] = c[1];
@@ -262,12 +267,14 @@ function wireUi() {
     osm = osmData;
     renderFeatures = dedupeAreas(osm.features);
     const domMask = buildDomMask(objData, dom);
+    geomMaskGrid = { header: dom.header, values: domMask };
+    learnedMaskGrid = learnedMask;
     maskFn = (e, n) => maskAt(domMask, dom.header, e, n) || maskAt(learnedMask.values, learnedMask.header, e, n);
     const domfValues = new Float32Array(dom.values.length);
     for (let i = 0; i < dom.values.length; i++) {
-      domfValues[i] = maskAt(learnedMask.values, learnedMask.header,
-        dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize,
-        dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize) ? dgm.values[i] : dom.values[i];
+      const e = dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize;
+      const n = dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize;
+      domfValues[i] = maskFn(e, n) ? dgm.values[i] : dom.values[i];
     }
     grids.domf = { header: dom.header, values: domfValues };
     samplers.domf = makeSampler(grids.domf);
