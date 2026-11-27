@@ -40,7 +40,7 @@ e.g. buildings at the abutment). Overlay image: `data/raw/topdown_dom_overlay.pn
 
 Controls (Google Earth style, three.js `OrbitControls` defaults): **left-drag
 orbit, right-drag pan, wheel zoom**. Panel: terrain toggle (off by default —
-plain background color; optional DGM or DOM terrain mesh), height-color
+light-gray background; optional DGM or DOM terrain mesh), height-color
 mode (official palette), area/line toggles; hover shows DGM/DOM at the cursor
 when the terrain is visible.
 
