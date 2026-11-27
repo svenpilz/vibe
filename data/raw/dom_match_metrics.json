@@ -1,0 +1,25 @@
+{
+  "dataset": "dom",
+  "window": {
+    "ncols": 600,
+    "nrows": 600,
+    "origin_x": 386757,
+    "origin_y": 5814001,
+    "crs": "EPSG:25833"
+  },
+  "pixels_total": 360000,
+  "pixels_height_compared": 360000,
+  "exact_color_match": 0.9996277777777778,
+  "color_within_8": 0.9997305555555556,
+  "color_within_16": 0.9999388888888889,
+  "color_within_32": 0.9999944444444444,
+  "mean_max_channel_dist": 0.005072222222222222,
+  "max_channel_dist": 98,
+  "height_diff_mean_m": 0.9795326372278005,
+  "height_diff_p95_m": 1.8799993896484395,
+  "height_diff_max_m": 15.449999084472651,
+  "height_within_0.5m": 0.25026944444444443,
+  "height_within_1m": 0.5176472222222223,
+  "ours_render": "dom_ours_render.png",
+  "reference": "dom_wms_reference.png"
+}

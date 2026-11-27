@@ -5,18 +5,36 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OSM 3D Heightfield — Friedenauer Brücke, Berlin</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 2rem; background: #10141a; color: #e8ecf1; }
-  h1 { font-size: 1.3rem; }
-  #status { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 0.85rem;
-            background: #1a2029; padding: 1rem; border-radius: 8px; }
-  .ok { color: #7ee2a8; } .warn { color: #ffd479; }
+  html, body { margin: 0; height: 100%; background: #10141a; color: #e8ecf1;
+               font-family: system-ui, sans-serif; overflow: hidden; }
+  #app { position: fixed; inset: 0; }
+  #panel { position: fixed; top: 10px; left: 10px; background: rgba(16, 20, 26, 0.85);
+           padding: 10px 14px; border-radius: 8px; font-size: 0.85rem; line-height: 1.6; }
+  #panel label { display: block; }
+  #status { margin-top: 6px; color: #7ee2a8; font-family: ui-monospace, monospace; font-size: 0.75rem; }
+  #readout { position: fixed; bottom: 10px; left: 10px; font-family: ui-monospace, monospace;
+             font-size: 0.78rem; background: rgba(16, 20, 26, 0.85); padding: 6px 10px;
+             border-radius: 6px; }
+  #help { position: fixed; bottom: 10px; right: 10px; font-size: 0.72rem; color: #9aa4b2;
+          background: rgba(16, 20, 26, 0.85); padding: 6px 10px; border-radius: 6px; }
 </style>
+<script type="importmap">
+{"imports": {"three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/"}}
+</script>
 </head>
 <body>
-<h1>OSM 3D Heightfield — Friedenauer Brücke, Berlin</h1>
-<p>Data staging page. The 3D viewer (OSM polygons combined with DGM/DOM elevation, Google-Earth-style
-mouse controls) is implemented after the approved plan — see README.md, section “Plan”.</p>
-<div id="status">loading data…</div>
+<div id="app"></div>
+<div id="panel">
+  <strong>Friedenauer Brücke — OSM + DGM/DOM</strong>
+  <label>terrain: <input type="radio" name="terrain" value="dgm" checked> DGM
+    <input type="radio" name="terrain" value="dom"> DOM</label>
+  <label><input type="checkbox" id="heightColors" checked> height colors (official palette)</label>
+  <label><input type="checkbox" id="showAreas" checked> area polygons</label>
+  <label><input type="checkbox" id="showLines" checked> highway lines</label>
+  <div id="status">loading…</div>
+</div>
+<div id="readout"></div>
+<div id="help">Google-Earth controls: left-drag orbit · right-drag pan · wheel zoom</div>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

@@ -1,0 +1,216 @@
+import * as THREE from 'three';
+import { wgs84ToUtm33 } from './utm.js';
+
+export const ORIGIN = wgs84ToUtm33(52.467178, 13.337387);
+const BRIDGE_BUFFER = 2.0;
+const DECK_CLAMP = 3.0;
+
+export function pointInPoly(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+export function distToPolyEdges(x, y, poly) {
+  let best = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [x1, y1] = poly[j];
+    const [x2, y2] = poly[i];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    let d;
+    if (dx === 0 && dy === 0) {
+      d = Math.hypot(x - x1, y - y1);
+    } else {
+      const t = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)));
+      d = Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy));
+    }
+    best = Math.min(best, d);
+  }
+  return best;
+}
+
+export function projectRing(ringWgs84) {
+  return ringWgs84.map(([lon, lat]) => {
+    const [e, n] = wgs84ToUtm33(lat, lon);
+    return [e - ORIGIN[0], n - ORIGIN[1]];
+  });
+}
+
+function ringsOf(feature) {
+  const g = feature.geometry;
+  if (g.type === 'Polygon') return [g.coordinates[0]];
+  if (g.type === 'GeometryCollection') return g.geometries.filter((x) => x.type === 'Polygon').map((x) => x.coordinates[0]);
+  return [];
+}
+
+export function buildBridgePolys(osm) {
+  const polys = [];
+  for (const f of osm.features) {
+    if (f.properties['man_made'] === 'bridge') {
+      for (const ring of ringsOf(f)) polys.push(projectRing(ring));
+    }
+  }
+  return polys;
+}
+
+export function inBridgeMask(x, z, bridgePolys) {
+  for (const poly of bridgePolys) {
+    if (pointInPoly(x, z, poly)) return true;
+    if (distToPolyEdges(x, z, poly) <= BRIDGE_BUFFER) return true;
+  }
+  return false;
+}
+
+export function deckMedians(domSampler, domGrid, bridgePolys) {
+  const h = domGrid.header;
+  const vals = domGrid.values;
+  const nc = h.ncols;
+  const nr = h.nrows;
+  const cs = h.cellsize;
+  return bridgePolys.map((poly) => {
+    const inside = [];
+    for (let row = 0; row < nr; row++) {
+      const n = h.origin_y + (row + 0.5) * cs;
+      for (let col = 0; col < nc; col++) {
+        const e = h.origin_x + (col + 0.5) * cs;
+        const x = e - ORIGIN[0];
+        const z = n - ORIGIN[1];
+        if (pointInPoly(x, z, poly) && distToPolyEdges(x, z, poly) >= BRIDGE_BUFFER) {
+          const v = vals[row * nc + col];
+          if (v !== h.nodata) inside.push(v);
+        }
+      }
+    }
+    if (!inside.length) return null;
+    inside.sort((a, b) => a - b);
+    return inside[inside.length >> 1];
+  });
+}
+
+export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed) {
+  const med = deckMed.filter((m) => m !== null);
+  const deckRef = med.length ? Math.max(...med) : null;
+  return function assign(e, n) {
+    const dgm = dgmSampler(e, n);
+    const dom = domSampler(e, n);
+    const x = e - ORIGIN[0];
+    const z = n - ORIGIN[1];
+    if (inBridgeMask(x, z, bridgePolys)) {
+      let top = dom;
+      if (deckRef !== null) top = Math.min(Math.max(dom, dgm), deckRef + DECK_CLAMP);
+      else top = Math.max(dom, dgm);
+      return { height: top, dgm, dom, onBridge: true };
+    }
+    return { height: dgm, dgm, dom, onBridge: false };
+  };
+}
+
+const LINE_WIDTH = {
+  motorway: 12, motorway_link: 8, trunk: 10, trunk_link: 8,
+  primary: 9, secondary: 8, tertiary: 7, secondary_link: 6, tertiary_link: 6,
+  residential: 6, living_street: 6, unclassified: 6, service: 4,
+  footway: 2, path: 2, cycleway: 3, pedestrian: 3, steps: 2, platform: 3, corridor: 2,
+};
+
+export function lineWidth(props) {
+  return LINE_WIDTH[props.highway] ?? 3;
+}
+
+export function buildPolygonGeometry(feature, assign, opts) {
+  const rings = ringsOf(feature);
+  if (!rings.length) return null;
+  const props = feature.properties;
+  const isBridge = props['man_made'] === 'bridge';
+  const ring = rings[0];
+  const contour = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length);
+  const pts = contour.map(([x, z]) => new THREE.Vector2(x, z));
+  const heights = contour.map(([x, z]) => {
+    const a = assign(x + ORIGIN[0], z + ORIGIN[1]);
+    return a;
+  });
+  const shape = new THREE.Shape(pts);
+  const tris = THREE.ShapeUtils.triangulateShape(contour.map(([x, z]) => new THREE.Vector2(x, z)), []);
+  const positions = [];
+  const colors = [];
+  const offset = isBridge ? 0 : 0.1;
+  contour.forEach(([x, z], i) => {
+    const a = heights[i];
+    positions.push(x, a.height + offset, z);
+    const c = opts.colorFor(a);
+    colors.push(c[0], c[1], c[2]);
+  });
+  const index = tris.flat();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(index);
+  if (isBridge) {
+    const wallPos = [];
+    const wallCol = [];
+    const wallIdx = [];
+    const base = 0;
+    for (let i = 0; i < contour.length; i++) {
+      const j = (i + 1) % contour.length;
+      const [xi, zi] = contour[i];
+      const [xj, zj] = contour[j];
+      const ai = heights[i];
+      const aj = heights[j];
+      const h0 = ai.height + offset;
+      const h1 = aj.height + offset;
+      const g0 = ai.dgm;
+      const g1 = aj.dgm;
+      wallPos.push(xi, h0, zi, xj, h1, zj, xj, g1, zj, xi, g0, zi);
+      const ci = opts.colorFor(ai);
+      const cj = opts.colorFor(aj);
+      wallCol.push(...ci, ...cj, ...cj, ...ci);
+      const b = base + i * 4;
+      wallIdx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+    const wallGeo = new THREE.BufferGeometry();
+    wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+    wallGeo.setAttribute('color', new THREE.Float32BufferAttribute(wallCol, 3));
+    wallGeo.setIndex(wallIdx);
+    return [geo, wallGeo];
+  }
+  return [geo];
+}
+
+export function buildLineGeometry(feature, assign, opts) {
+  const g = feature.geometry;
+  if (g.type !== 'LineString') return null;
+  const pts = g.coordinates.map(([lon, lat]) => {
+    const [e, n] = wgs84ToUtm33(lat, lon);
+    return [e - ORIGIN[0], n - ORIGIN[1]];
+  });
+  if (pts.length < 2) return null;
+  const w = lineWidth(feature.properties) / 2;
+  const positions = [];
+  const colors = [];
+  const index = [];
+  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], z + ORIGIN[1]));
+  pts.forEach(([x, z], i) => {
+    const a = hts[i];
+    const [px, pz] = i === 0 ? [pts[1][0] - x, pts[1][1] - z] : [x - pts[i - 1][0], z - pts[i - 1][1]];
+    const len = Math.hypot(px, pz) || 1;
+    const nx = (-pz / len) * w;
+    const nz = (px / len) * w;
+    const y = a.height + 0.15;
+    positions.push(x + nx, y, z + nz, x - nx, y, z - nz);
+    const c = opts.colorFor(a);
+    colors.push(c[0], c[1], c[2], c[0], c[1], c[2]);
+    if (i > 0) {
+      const b = (i - 1) * 2;
+      index.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(index);
+  return [geo];
+}

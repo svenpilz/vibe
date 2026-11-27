@@ -1,0 +1,25 @@
+{
+  "dataset": "dgm",
+  "window": {
+    "ncols": 600,
+    "nrows": 600,
+    "origin_x": 386757,
+    "origin_y": 5814001,
+    "crs": "EPSG:25833"
+  },
+  "pixels_total": 360000,
+  "pixels_height_compared": 360000,
+  "exact_color_match": 0.9973916666666667,
+  "color_within_8": 0.9977694444444445,
+  "color_within_16": 0.99825,
+  "color_within_32": 0.9991861111111111,
+  "mean_max_channel_dist": 0.09469166666666666,
+  "max_channel_dist": 152,
+  "height_diff_mean_m": 0.4986575050866889,
+  "height_diff_p95_m": 0.9499990844726582,
+  "height_diff_max_m": 7.390001068115232,
+  "height_within_0.5m": 0.5106527777777777,
+  "height_within_1m": 0.9983333333333333,
+  "ours_render": "dgm_ours_render.png",
+  "reference": "dgm_wms_reference.png"
+}

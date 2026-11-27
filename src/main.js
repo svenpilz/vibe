@@ -1,58 +1,230 @@
-const status = document.getElementById('status');
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { loadGrid, loadJson, makeSampler, makeLut } from './grid.js';
+import {
+  ORIGIN, buildBridgePolys, deckMedians, makeHeightAssigner,
+  buildPolygonGeometry, buildLineGeometry,
+} from './osm3d.js';
 
-async function loadJson(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-  return r.json();
+const statusEl = document.getElementById('status');
+const readoutEl = document.getElementById('readout');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+document.getElementById('app').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x10141a);
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 5000);
+camera.position.set(-260, 220, 320);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 50, 0);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-300, 500, -200);
+scene.add(sun);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+const state = { terrain: 'dgm', heightColors: true, showLines: true, showAreas: true };
+
+let grids = {};
+let samplers = {};
+let luts = {};
+let osm = null;
+let bridgePolys = [];
+let deckMed = [];
+let assign = null;
+let terrainMesh = null;
+let osmGroup = new THREE.Group();
+
+const CLASS_COLORS = {
+  bridge: [0.75, 0.75, 0.78],
+  motorway: [0.25, 0.25, 0.3],
+  motorway_link: [0.3, 0.3, 0.36],
+  secondary: [0.45, 0.45, 0.5],
+  tertiary: [0.5, 0.5, 0.55],
+  residential: [0.55, 0.55, 0.6],
+  footway: [0.7, 0.65, 0.5],
+  cycleway: [0.4, 0.6, 0.7],
+  default: [0.6, 0.6, 0.65],
+};
+
+function classColor(props) {
+  if (props['man_made'] === 'bridge') return CLASS_COLORS.bridge;
+  return CLASS_COLORS[props.highway] ?? CLASS_COLORS.default;
 }
 
-async function loadGrid(base) {
-  const [header, buf] = await Promise.all([
-    loadJson(`${base}.json`),
-    fetch(`${base}.bin`).then((r) => {
-      if (!r.ok) throw new Error(`${base}.bin: HTTP ${r.status}`);
-      return r.arrayBuffer();
-    }),
-  ]);
-  const n = header.ncols * header.nrows;
-  if (buf.byteLength !== n * 4) throw new Error(`${base}.bin: expected ${n * 4} bytes, got ${buf.byteLength}`);
-  return { header, values: new Float32Array(buf) };
-}
-
-function stats(values, nodata) {
-  let min = Infinity, max = -Infinity, sum = 0, count = 0;
-  for (const v of values) {
-    if (v === nodata) continue;
-    if (v < min) min = v;
-    if (v > max) max = v;
-    sum += v;
-    count++;
+function colorFor(props) {
+  if (state.heightColors && luts[state.terrain]) {
+    const lut = luts[state.terrain];
+    return (a) => {
+      const c = lut(a.height);
+      return [c[0] / 255, c[1] / 255, c[2] / 255];
+    };
   }
-  return { min, max, mean: sum / count, count };
+  const base = classColor(props);
+  return () => base;
+}
+
+function buildTerrain(name) {
+  const grid = grids[name];
+  const h = grid.header;
+  const vals = grid.values;
+  const nc = h.ncols;
+  const nr = h.nrows;
+  const cs = h.cellsize;
+  const positions = new Float32Array(nc * nr * 3);
+  const colors = new Float32Array(nc * nr * 3);
+  const index = [];
+  const lut = state.heightColors ? luts[name] : null;
+  for (let row = 0; row < nr; row++) {
+    for (let col = 0; col < nc; col++) {
+      const i = row * nc + col;
+      const e = h.origin_x + (col + 0.5) * cs;
+      const n = h.origin_y + (row + 0.5) * cs;
+      const v = vals[i];
+      positions[i * 3] = e - ORIGIN[0];
+      positions[i * 3 + 1] = v === h.nodata ? 0 : v;
+      positions[i * 3 + 2] = n - ORIGIN[1];
+      let c = [0.35, 0.38, 0.42];
+      if (lut) {
+        const cc = lut(v === h.nodata ? 0 : v);
+        c = [cc[0] / 255, cc[1] / 255, cc[2] / 255];
+      }
+      colors[i * 3] = c[0];
+      colors[i * 3 + 1] = c[1];
+      colors[i * 3 + 2] = c[2];
+    }
+  }
+  for (let row = 0; row < nr - 1; row++) {
+    for (let col = 0; col < nc - 1; col++) {
+      const a = row * nc + col;
+      index.push(a, a + nc, a + 1, a + 1, a + nc, a + nc + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+}
+
+function refreshTerrain() {
+  if (terrainMesh) {
+    scene.remove(terrainMesh);
+    terrainMesh.geometry.dispose();
+    terrainMesh.material.dispose();
+  }
+  terrainMesh = buildTerrain(state.terrain);
+  scene.add(terrainMesh);
+}
+
+function rebuildOsm() {
+  scene.remove(osmGroup);
+  osmGroup = new THREE.Group();
+  let nAreas = 0;
+  let nLines = 0;
+  let nBridge = 0;
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  for (const f of osm.features) {
+    const p = f.properties;
+    const isArea = 'area:highway' in p || p['man_made'] === 'bridge';
+    const isLine = 'highway' in p && f.geometry.type === 'LineString';
+    if (isArea && !state.showAreas) continue;
+    if (isLine && !state.showLines) continue;
+    if (!isArea && !isLine) continue;
+    const opts = { colorFor: colorFor(p) };
+    const geos = isArea ? buildPolygonGeometry(f, assign, opts) : buildLineGeometry(f, assign, opts);
+    if (!geos) continue;
+    for (const g of geos) {
+      const m = new THREE.Mesh(g, mat);
+      m.renderOrder = p['man_made'] === 'bridge' ? 10 : isArea ? 5 : 6;
+      osmGroup.add(m);
+      if (p['man_made'] === 'bridge') nBridge++;
+    }
+    if (isArea) nAreas++;
+    else nLines++;
+  }
+  scene.add(osmGroup);
+  statusEl.textContent = `terrain ${state.terrain.toUpperCase()} | height colors ${state.heightColors} | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
+}
+
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+renderer.domElement.addEventListener('pointermove', (ev) => {
+  if (!terrainMesh) return;
+  pointer.x = (ev.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(ev.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObject(terrainMesh)[0];
+  if (!hit) {
+    readoutEl.textContent = '';
+    return;
+  }
+  const e = hit.point.x + ORIGIN[0];
+  const n = hit.point.z + ORIGIN[1];
+  const dgm = samplers.dgm(e, n);
+  const dom = samplers.dom(e, n);
+  readoutEl.textContent = `E ${e.toFixed(1)} N ${n.toFixed(1)} | DGM ${dgm.toFixed(2)} m | DOM ${dom.toFixed(2)} m | Δ ${(dom - dgm).toFixed(2)} m`;
+});
+
+function wireUi() {
+  document.querySelectorAll('input[name="terrain"]').forEach((r) => {
+    r.addEventListener('change', () => {
+      state.terrain = r.value;
+      refreshTerrain();
+      rebuildOsm();
+    });
+  });
+  document.getElementById('heightColors').addEventListener('change', (ev) => {
+    state.heightColors = ev.target.checked;
+    refreshTerrain();
+    rebuildOsm();
+  });
+  document.getElementById('showLines').addEventListener('change', (ev) => {
+    state.showLines = ev.target.checked;
+    rebuildOsm();
+  });
+  document.getElementById('showAreas').addEventListener('change', (ev) => {
+    state.showAreas = ev.target.checked;
+    rebuildOsm();
+  });
 }
 
 (async () => {
   try {
-    const [osm, meta, dgm, dom] = await Promise.all([
-      loadJson('data/osm_friedenauer_bruecke.geojson'),
-      loadJson('data/osm_friedenauer_bruecke.meta.json'),
+    wireUi();
+    const [dgm, dom, osmData, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_friedenauer_bruecke'),
       loadGrid('data/dom_friedenauer_bruecke'),
+      loadJson('data/osm_friedenauer_bruecke.geojson'),
+      loadJson('data/raw/dom_height_lut.json'),
+      loadJson('data/raw/dgm_height_lut.json'),
     ]);
-    const bridges = osm.features.filter((f) => f.properties['man_made'] === 'bridge');
-    const areas = osm.features.filter((f) => 'area:highway' in f.properties);
-    const ds = stats(dgm.values, dgm.header.nodata);
-    const ss = stats(dom.values, dom.header.nodata);
-    status.textContent = [
-      `OSM features: ${osm.features.length} (area:highway=${areas.length}, man_made=bridge=${bridges.length})`,
-      `bridge: way ${meta.bridge.osm_id} "Friedenauer Brücke" at UTM33 ${meta.bridge.utm33.join(' / ')}`,
-      `DGM ${dgm.header.ncols}x${dgm.header.nrows} @ ${dgm.header.cellsize} m: ${ds.min.toFixed(2)} … ${ds.max.toFixed(2)} m (mean ${ds.mean.toFixed(2)})`,
-      `DOM ${dom.header.ncols}x${dom.header.nrows} @ ${dom.header.cellsize} m: ${ss.min.toFixed(2)} … ${ss.max.toFixed(2)} m (mean ${ss.mean.toFixed(2)})`,
-      '3D viewer: pending plan confirmation (see README.md)',
-    ].join('\n');
-    status.className = 'ok';
+    grids = { dgm, dom };
+    samplers = { dgm: makeSampler(dgm), dom: makeSampler(dom) };
+    luts = { dom: makeLut(lutDom), dgm: makeLut(lutDgm) };
+    osm = osmData;
+    bridgePolys = buildBridgePolys(osm);
+    deckMed = deckMedians(samplers.dom, dom, bridgePolys);
+    assign = makeHeightAssigner(samplers.dgm, samplers.dom, bridgePolys, deckMed);
+    refreshTerrain();
+    rebuildOsm();
+    renderer.setAnimationLoop(() => {
+      controls.update();
+      renderer.render(scene, camera);
+    });
   } catch (err) {
-    status.textContent = `failed to load data: ${err.message}\nserve the repo root, e.g.: python3 -m http.server`;
-    status.className = 'warn';
+    statusEl.textContent = `failed: ${err.message} (serve the repo root, e.g. python3 -m http.server)`;
   }
 })();

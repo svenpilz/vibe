@@ -1,0 +1,184 @@
+import json
+import math
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from utm import wgs84_to_utm33
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(REPO, 'data')
+
+BRIDGE_LAT, BRIDGE_LON = 52.467178, 13.337387
+BRIDGE_E, BRIDGE_N = wgs84_to_utm33(BRIDGE_LAT, BRIDGE_LON)
+BRIDGE_BUFFER = 2.0
+DECK_CLAMP = 3.0
+
+
+def load_grid(name):
+    with open(os.path.join(DATA, f'{name}.json'), encoding='utf-8') as f:
+        header = json.load(f)
+    with open(os.path.join(DATA, f'{name}.bin'), 'rb') as f:
+        raw = f.read()
+    n = header['ncols'] * header['nrows']
+    assert len(raw) == n * 4
+    return header, list(struct.unpack(f'<{n}f', raw))
+
+
+def load_osm():
+    with open(os.path.join(DATA, 'osm_friedenauer_bruecke.geojson'), encoding='utf-8') as f:
+        return json.load(f)
+
+
+def sample(grid, e, n):
+    h, vals = grid
+    nc, nr = h['ncols'], h['nrows']
+    nodata = h['nodata']
+    cs = h['cellsize']
+    col = (e - h['origin_x']) / cs - 0.5
+    row = (n - h['origin_y']) / cs - 0.5
+    col = min(max(col, 0.0), nc - 1.0 - 1e-9)
+    row = min(max(row, 0.0), nr - 1.0 - 1e-9)
+    c0 = int(math.floor(col))
+    r0 = int(math.floor(row))
+    c1 = min(c0 + 1, nc - 1)
+    r1 = min(r0 + 1, nr - 1)
+    fx = col - c0
+    fy = row - r0
+    corners = [(c0, r0), (c1, r0), (c0, r1), (c1, r1)]
+    wts = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy]
+    cells = [vals[r * nc + c] for c, r in corners]
+    valid = [i for i, v in enumerate(cells) if v != nodata]
+    if not valid:
+        v = nearest_valid(grid, e, n)
+        return v if v is not None else min(x for x in vals if x != nodata)
+    if len(valid) < 4:
+        return cells[valid[0]]
+    return sum(cells[i] * wts[i] for i in range(4))
+
+
+def nearest_valid(grid, e, n, max_radius=100):
+    h, vals = grid
+    nc, nr = h['ncols'], h['nrows']
+    nodata = h['nodata']
+    cs = h['cellsize']
+    col = int((e - h['origin_x']) / cs - 0.5)
+    row = int((n - h['origin_y']) / cs - 0.5)
+    for rad in range(1, max_radius):
+        best = None
+        for dr in range(-rad, rad + 1):
+            for dc in range(-rad, rad + 1):
+                if max(abs(dr), abs(dc)) != rad:
+                    continue
+                c, r = col + dc, row + dr
+                if 0 <= c < nc and 0 <= r < nr:
+                    v = vals[r * nc + c]
+                    if v != nodata:
+                        d = rad
+                        if best is None or d < best[0]:
+                            best = (d, v)
+        if best:
+            return best[1]
+    return None
+
+
+def point_in_poly(x, y, poly):
+    inside = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def dist_to_poly_edges(x, y, poly):
+    best = float('inf')
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        x1, y1 = poly[j]
+        x2, y2 = poly[i]
+        dx, dy = x2 - x1, y2 - y1
+        if dx == 0 and dy == 0:
+            d = math.hypot(x - x1, y - y1)
+        else:
+            t = max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)))
+            d = math.hypot(x - (x1 + t * dx), y - (y1 + t * dy))
+        best = min(best, d)
+        j = i
+    return best
+
+
+def geojson_rings(feature):
+    g = feature['geometry']
+    if g['type'] == 'Polygon':
+        return [g['coordinates'][0]]
+    if g['type'] == 'GeometryCollection':
+        rings = []
+        for gg in g['geometries']:
+            if gg['type'] == 'Polygon':
+                rings.append(gg['coordinates'][0])
+        return rings
+    return []
+
+
+def project_ring(ring_wgs84):
+    return [wgs84_to_utm33(lat, lon) for lon, lat in ring_wgs84]
+
+
+def bridge_polygons(osm):
+    out = []
+    for f in osm['features']:
+        if f['properties'].get('man_made') == 'bridge':
+            for ring in geojson_rings(f):
+                out.append(project_ring(ring))
+    return out
+
+
+def in_bridge_mask(x, y, bridge_polys, buffer_m=BRIDGE_BUFFER):
+    for poly in bridge_polys:
+        if point_in_poly(x, y, poly):
+            return True
+        if dist_to_poly_edges(x, y, poly) <= buffer_m:
+            return True
+    return False
+
+
+def deck_medians(dom_grid, bridge_polys, inset_m=BRIDGE_BUFFER):
+    h = dom_grid[0]
+    nc, nr = h['ncols'], h['nrows']
+    cs = h['cellsize']
+    medians = []
+    for poly in bridge_polys:
+        vals = []
+        for row in range(nr):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(nc):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if point_in_poly(e, n, poly) and dist_to_poly_edges(e, n, poly) >= inset_m:
+                    v = dom_grid[1][row * nc + col]
+                    if v != h['nodata']:
+                        vals.append(v)
+        if vals:
+            vals.sort()
+            medians.append(vals[len(vals) // 2])
+        else:
+            medians.append(None)
+    return medians
+
+
+def assign_height(dgm_grid, dom_grid, e, n, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER):
+    dgm = sample(dgm_grid, e, n)
+    dom = sample(dom_grid, e, n)
+    if in_bridge_mask(e, n, bridge_polys, buffer_m):
+        med = max((m for m in deck_med if m is not None), default=None)
+        top = dom
+        if med is not None:
+            top = min(max(dom, dgm), med + DECK_CLAMP)
+        else:
+            top = max(dom, dgm)
+        return {'height': top, 'dgm': dgm, 'dom': dom, 'on_bridge': True}
+    return {'height': dgm, 'dgm': dgm, 'dom': dom, 'on_bridge': False}

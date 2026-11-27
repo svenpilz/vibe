@@ -1,0 +1,89 @@
+import json
+import os
+import sys
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, 'tools'))
+import heightfield as hf
+
+RAW = os.path.join(REPO, 'data', 'raw')
+
+
+class TestSampler(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dgm = hf.load_grid('dgm_friedenauer_bruecke')
+        cls.dom = hf.load_grid('dom_friedenauer_bruecke')
+        cls.osm = hf.load_osm()
+        cls.bridges = hf.bridge_polygons(cls.osm)
+        cls.deck_med = hf.deck_medians(cls.dom, cls.bridges)
+
+    def test_sample_exact_at_cell_centers(self):
+        h, vals = self.dgm
+        for col, row in [(0, 0), (299, 299), (599, 599), (123, 456)]:
+            e = h['origin_x'] + col + 0.5
+            n = h['origin_y'] + row + 0.5
+            self.assertAlmostEqual(hf.sample(self.dgm, e, n), vals[row * h['ncols'] + col], places=4)
+
+    def test_sample_clamped_outside_window(self):
+        h, vals = self.dgm
+        e_in = h['origin_x'] + 0.5
+        n_in = h['origin_y'] + 0.5
+        self.assertAlmostEqual(hf.sample(self.dgm, h['origin_x'] - 500, h['origin_y'] - 500), vals[0], places=4)
+        self.assertAlmostEqual(hf.sample(self.dgm, e_in, n_in), vals[0], places=4)
+
+    def test_bridge_mask(self):
+        be, bn = hf.BRIDGE_E, hf.BRIDGE_N
+        self.assertTrue(hf.in_bridge_mask(be, bn, self.bridges))
+        h = self.dgm[0]
+        self.assertFalse(hf.in_bridge_mask(h['origin_x'] + 5, h['origin_y'] + 5, self.bridges))
+
+    def test_deck_median(self):
+        med = [m for m in self.deck_med if m is not None]
+        self.assertTrue(med, 'no deck median computed')
+        for m in med:
+            self.assertGreater(m, 50.0)
+            self.assertLess(m, 56.0)
+
+    def test_height_rule(self):
+        be, bn = hf.BRIDGE_E, hf.BRIDGE_N
+        on = hf.assign_height(self.dgm, self.dom, be, bn, self.bridges, self.deck_med)
+        self.assertTrue(on['on_bridge'])
+        self.assertGreater(on['dom'], 52.5)
+        self.assertLess(on['dom'], 55.0)
+        self.assertGreater(on['height'], on['dgm'] + 3.0)
+        med = max(m for m in self.deck_med if m is not None)
+        self.assertLessEqual(on['height'], med + hf.DECK_CLAMP + 1e-6)
+        h = self.dgm[0]
+        off = hf.assign_height(self.dgm, self.dom, h['origin_x'] + 5, h['origin_y'] + 5, self.bridges, self.deck_med)
+        self.assertFalse(off['on_bridge'])
+        self.assertAlmostEqual(off['height'], off['dgm'], places=6)
+
+
+class TestDomRenderMatch(unittest.TestCase):
+    def test_metrics_files(self):
+        for name in ('dom', 'dgm'):
+            with open(os.path.join(RAW, f'{name}_match_metrics.json'), encoding='utf-8') as f:
+                m = json.load(f)
+            self.assertEqual(m['pixels_total'], 360000)
+            with open(os.path.join(RAW, f'{name}_height_lut.json'), encoding='utf-8') as f:
+                lut = json.load(f)
+            self.assertGreater(len(lut['lut']), 100)
+
+    def test_dom_match_thresholds(self):
+        with open(os.path.join(RAW, 'dom_match_metrics.json'), encoding='utf-8') as f:
+            m = json.load(f)
+        self.assertGreaterEqual(m['exact_color_match'], 0.995)
+        self.assertGreaterEqual(m['color_within_32'], 0.999)
+        self.assertGreaterEqual(m['height_within_1m'], 0.5)
+
+    def test_dgm_match_thresholds(self):
+        with open(os.path.join(RAW, 'dgm_match_metrics.json'), encoding='utf-8') as f:
+            m = json.load(f)
+        self.assertGreaterEqual(m['exact_color_match'], 0.99)
+        self.assertGreaterEqual(m['color_within_32'], 0.999)
+
+
+if __name__ == '__main__':
+    unittest.main()

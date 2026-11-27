@@ -5,8 +5,9 @@ Combines OpenStreetMap polygons (`area:highway`, `man_made=bridge` around the
 rasters **DGM1** and **DOM1**, to render the OSM polygons in a 3D viewer with
 Google-Earth-style mouse controls.
 
-Status: **data staged and validated; the 3D combine/render step follows the plan
-below, pending confirmation.**
+Status: **implemented** — 3D viewer combining OSM polygons/lines with the DGM/DOM
+grids, Google-Earth-style mouse controls, height-color mode, and an offline
+verification of the rendering against the official DOM (see “Verification”).
 
 ## Run
 
@@ -14,11 +15,37 @@ below, pending confirmation.**
 python3 -m http.server 8000     # then open http://localhost:8000/
 ```
 
+Controls (Google Earth style, three.js `OrbitControls` defaults): **left-drag
+orbit, right-drag pan, wheel zoom**. Panel: terrain DGM/DOM toggle, height-color
+mode (official palette), area/line toggles; hover shows DGM/DOM at the cursor.
+
 Tests (run before every push):
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Verification — how well does the rendering match the DOM?
+
+`tools/fetch_dom_reference.py` downloads the official WMS render of the same
+600×600 m window (`image/png` + paletted `image/geotiff` for the height palette)
+into `data/raw/`. `tools/verify_dom_render.py` then renders **our** DOM/DGM grids
+with the official palette and diffs against the reference, masked to the rendered
+window (all 360 000 pixels). Current metrics (`data/raw/dom_match_metrics.json`):
+
+| metric (DOM, masked to window) | value |
+| --- | --- |
+| pixels with **exact** color match vs official DOM render | **99.96 %** |
+| within channel distance ≤ 32 | 99.999 % |
+| mean max-channel distance | 0.005 |
+| height diff vs palette-inverted reference: mean / p95 / max | 0.98 m / 1.88 m / 15.4 m |
+
+DGM: 99.74 % exact color match, 99.92 % within 32. (Raw-value spot checks via WMS
+GetFeatureInfo: DGM matches the official service to 0.000 m at sampled cells; DOM
+to cm level, except a few object pixels where the Atom tile and the current WMS
+layer differ in vintage.) The remaining <0.04 % DOM pixels are those vintage
+differences; in the 3D view the same palette drives the height-color mode, and the
+hover readout lets you compare DGM/DOM per point.
 
 ## Data (`data/`)
 
@@ -57,7 +84,7 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
   the ground. That difference is exactly what the 3D rendering exploits: bridge
   polygons are lifted to the DOM surface, everything else lies on the DGM terrain.
 
-## Plan: combining OSM polygons with the pixel-wise elevation data
+## Plan (implemented): combining OSM polygons with the pixel-wise elevation data
 
 1. **Common metric CRS.** Project the WGS84 GeoJSON coordinates to EPSG:25833
    (UTM 33N) — the CRS of the DGM/DOM grids — with the same formulas as
