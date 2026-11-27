@@ -6,6 +6,7 @@ const BRIDGE_BUFFER = 2.0;
 const DECK_CLAMP = 3.0;
 const STRUCT_DIFF = 2.0;
 const RAMP_RADIUS = 120.0;
+export const TOUCH_RADIUS = 20.0;
 const VEHICULAR = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link',
   'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'living_street',
   'unclassified', 'road']);
@@ -180,10 +181,13 @@ export function domWindowMedian(domSampler, e, n, r = 2, maskFn = null) {
   return use[use.length >> 1];
 }
 
-export function onStructure(x, z, props, dgm, domGate, bridgePolys, kind = 'line') {
+export function onStructure(x, z, props, dgm, domGate, bridgePolys, kind = 'line', lineTouches = true) {
   if (props['man_made'] === 'bridge' || props.bridge === 'yes') return true;
   if (inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1') return true;
   if (kind !== 'line') return false;
+  const layerNum = Number(props.layer);
+  if (Number.isFinite(layerNum) && layerNum < 0) return false;
+  if (!lineTouches) return false;
   if (domGate - dgm < STRUCT_DIFF) return false;
   const cls = props.highway ?? props['area:highway'];
   if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) return true;
@@ -279,7 +283,7 @@ function deckAt(x, z, bridgePolys, deckMed) {
 export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed, maskFn = null) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
-  return function assign(e, n, props, sampleOverride, areaMed, kind = 'line') {
+  return function assign(e, n, props, sampleOverride, areaMed, kind = 'line', lineTouches = true) {
     const se = sampleOverride ? sampleOverride[0] : e;
     const sn = sampleOverride ? sampleOverride[1] : n;
     const dgm = dgmSampler(se, sn);
@@ -289,14 +293,14 @@ export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed,
     const bridgeTag = props['man_made'] === 'bridge' || props.bridge === 'yes';
     const l1 = inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1';
     let domMed = null;
-    if (kind === 'line' && !bridgeTag) {
+    if (kind === 'line' && !bridgeTag && lineTouches) {
       const cls = props.highway ?? props['area:highway'];
       if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) {
         domMed = domWindowMedian(domSampler, se, sn, 2, maskFn);
       }
     }
     const dom = domSampler(se, sn);
-    if (!onStructure(x, z, props, dgm, domMed !== null ? domMed : dgm - 1, bridgePolys, kind)) {
+    if (!onStructure(x, z, props, dgm, domMed !== null ? domMed : dgm - 1, bridgePolys, kind, lineTouches)) {
       return { height: dgm, dgm, dom, onBridge: false };
     }
     let top;
@@ -327,6 +331,7 @@ export const AREA_OFFSET = 0.3;
 export const LINE_OFFSET = 0.5;
 export const POLY_SAMPLE_MARGIN = 2.0;
 export const WALL_DROP = 2.0;
+export const TEX_SCALE = 4.0;
 
 export function polygonCentroid(poly) {
   let sx = 0, sy = 0;
@@ -366,10 +371,12 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const tris = THREE.ShapeUtils.triangulateShape(contour.map(([x, z]) => new THREE.Vector2(x, z)), []);
   const positions = [];
   const colors = [];
+  const uvs = [];
   const offset = isBridge ? 0 : AREA_OFFSET;
   contour.forEach(([x, z], i) => {
     const a = heights[i];
     positions.push(x, a.height + offset, z);
+    uvs.push(x / TEX_SCALE, z / TEX_SCALE);
     const c = opts.colorFor(a);
     colors.push(c[0], c[1], c[2]);
   });
@@ -377,10 +384,12 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(index);
   if (isBridge) {
     const wallPos = [];
     const wallCol = [];
+    const wallUv = [];
     const wallIdx = [];
     const base = 0;
     for (let i = 0; i < contour.length; i++) {
@@ -394,6 +403,8 @@ export function buildPolygonGeometry(feature, assign, opts) {
       const g0 = Math.max(ai.dgm, h0 - WALL_DROP);
       const g1 = Math.max(aj.dgm, h1 - WALL_DROP);
       wallPos.push(xi, h0, zi, xj, h1, zj, xj, g1, zj, xi, g0, zi);
+      wallUv.push(xi / TEX_SCALE, zi / TEX_SCALE, xj / TEX_SCALE, zj / TEX_SCALE,
+                  xj / TEX_SCALE, zj / TEX_SCALE, xi / TEX_SCALE, zi / TEX_SCALE);
       const ci = opts.colorFor(ai);
       const cj = opts.colorFor(aj);
       wallCol.push(...ci, ...cj, ...cj, ...ci);
@@ -403,6 +414,7 @@ export function buildPolygonGeometry(feature, assign, opts) {
     const wallGeo = new THREE.BufferGeometry();
     wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
     wallGeo.setAttribute('color', new THREE.Float32BufferAttribute(wallCol, 3));
+    wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wallUv, 2));
     wallGeo.setIndex(wallIdx);
     return [geo, wallGeo];
   }
@@ -418,10 +430,14 @@ export function buildLineGeometry(feature, assign, opts) {
   });
   if (pts.length < 2) return null;
   const w = lineWidth(feature.properties) / 2;
+  const touches = opts.bridgePolys
+    ? pts.some(([x, z]) => distToBridgeOutline(x, z, opts.bridgePolys) <= TOUCH_RADIUS)
+    : true;
   const positions = [];
   const colors = [];
+  const uvs = [];
   const index = [];
-  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], ORIGIN[1] - z, feature.properties, null, null, 'line'));
+  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], ORIGIN[1] - z, feature.properties, null, null, 'line', touches));
   pts.forEach(([x, z], i) => {
     const a = hts[i];
     const [px, pz] = i === 0 ? [pts[1][0] - x, pts[1][1] - z] : [x - pts[i - 1][0], z - pts[i - 1][1]];
@@ -430,6 +446,7 @@ export function buildLineGeometry(feature, assign, opts) {
     const nz = (px / len) * w;
     const y = a.height + LINE_OFFSET;
     positions.push(x + nx, y, z + nz, x - nx, y, z - nz);
+    uvs.push(x / TEX_SCALE, z / TEX_SCALE, x / TEX_SCALE, z / TEX_SCALE);
     const c = opts.colorFor(a);
     colors.push(c[0], c[1], c[2], c[0], c[1], c[2]);
     if (i > 0) {
@@ -440,6 +457,7 @@ export function buildLineGeometry(feature, assign, opts) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(index);
   return [geo];
 }

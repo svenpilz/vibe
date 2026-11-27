@@ -73,11 +73,36 @@ class TestSampler(unittest.TestCase):
             p = f['properties']
             assert p['highway'] == 'motorway_link' and p.get('bridge') != 'yes'
             verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+            touches = min(hf.dist_to_bridge_outline(e, n, self.bridges) for e, n in verts) <= hf.TOUCH_RADIUS
+            self.assertTrue(touches, f'way {wid} should touch the bridge')
             e, n = min(verts, key=lambda v: abs(v[0] - expect_e))
-            a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med)
+            a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med, line_touches=touches)
             self.assertTrue(a['on_bridge'], f'way {wid} ramp vertex should be on structure')
             self.assertAlmostEqual(a['height'], expect_h, delta=1.0)
             self.assertGreater(a['height'], a['dgm'] + 3.0)
+
+    def test_beckerstrasse_stays_on_ground(self):
+        beck = [f for f in self.osm['features'] if f['properties'].get('name') == 'Beckerstraße']
+        self.assertTrue(beck, 'expected Beckerstraße features in the extract')
+        for f in beck:
+            p = f['properties']
+            verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+            touches = min(hf.dist_to_bridge_outline(e, n, self.bridges) for e, n in verts) <= hf.TOUCH_RADIUS
+            self.assertFalse(touches, 'Beckerstraße must not touch the bridge (halo must not apply)')
+            for e, n in verts:
+                a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med, line_touches=touches)
+                self.assertFalse(a['on_bridge'],
+                                 f'Beckerstraße vertex must stay on the ground (osm {p.get("osm_id")})')
+                self.assertAlmostEqual(a['height'], a['dgm'], places=6)
+
+    def test_negative_layer_lines_never_use_ramp_rule(self):
+        f = self.way(4463287)
+        p = f['properties']
+        self.assertEqual(str(p.get('layer')), '-1')
+        verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+        e, n = verts[0]
+        a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med, line_touches=True)
+        self.assertFalse(a['on_bridge'], 'layer<0 lines (under the bridge) must not use the DOM ramp rule')
 
     def test_under_bridge_motorway_stays_on_dgm(self):
         f = self.way(4472037)

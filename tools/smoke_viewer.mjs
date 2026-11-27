@@ -52,9 +52,10 @@ for (const f of renderFeatures) {
   const isLine = 'highway' in p && f.geometry.type === 'LineString';
   if (!isArea && !isLine) continue;
   try {
-    const opts = { colorFor, areaMedian: (poly) => osm3d.areaInsetDomMedian(domS, domGrid, poly, 2.0, maskFn) };
+    const opts = { colorFor, areaMedian: (poly) => osm3d.areaInsetDomMedian(domS, domGrid, poly, 2.0, maskFn), bridgePolys };
     const geos = isArea ? osm3d.buildPolygonGeometry(f, assign, opts) : osm3d.buildLineGeometry(f, assign, opts);
     if (!geos) { errors.push(`null ${p.osm_id}`); continue; }
+    if (!geos[0].getAttribute('uv')) errors.push(`missing uv ${p.osm_id}`);
     for (const g of geos) {
       g.computeBoundingBox();
       const bb = g.boundingBox;

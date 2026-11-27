@@ -16,6 +16,7 @@ BRIDGE_BUFFER = 2.0
 DECK_CLAMP = 3.0
 STRUCT_DIFF = 2.0
 RAMP_RADIUS = 120.0
+TOUCH_RADIUS = 20.0
 POLY_SAMPLE_MARGIN = 2.0
 VEHICULAR = {'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link',
              'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential',
@@ -265,12 +266,20 @@ def dom_window_median(dom_grid, e, n, r=2, mask=None):
     return vals[len(vals) // 2]
 
 
-def on_structure(e, n, props, dgm, dom_gate, bridge_polys, kind='line'):
+def on_structure(e, n, props, dgm, dom_gate, bridge_polys, kind='line', line_touches=True):
     if props.get('man_made') == 'bridge' or props.get('bridge') == 'yes':
         return True
     if in_bridge_mask(e, n, bridge_polys) and str(props.get('layer')) == '1':
         return True
     if kind != 'line':
+        return False
+    layer = props.get('layer')
+    try:
+        if layer is not None and float(layer) < 0:
+            return False
+    except (TypeError, ValueError):
+        pass
+    if not line_touches:
         return False
     if dom_gate - dgm < STRUCT_DIFF:
         return False
@@ -374,7 +383,7 @@ def deck_at(e, n, bridge_polys, deck_med):
 
 
 def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER,
-                  poly=None, kind='line', area_dom_med=None, dom_mask=None):
+                  poly=None, kind='line', area_dom_med=None, dom_mask=None, line_touches=True):
     se, sn = (e, n)
     if poly is not None:
         se, sn = inset_sample_point(e, n, poly)
@@ -384,12 +393,12 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
     bridge_tag = props.get('man_made') == 'bridge' or props.get('bridge') == 'yes'
     l1 = (not bridge_tag) and in_bridge_mask(e, n, bridge_polys, buffer_m) and str(props.get('layer')) == '1'
     dom_med = None
-    if kind == 'line' and not bridge_tag:
+    if kind == 'line' and not bridge_tag and line_touches:
         cls = props.get('highway') or props.get('area:highway')
         if cls in VEHICULAR and dist_to_bridge_outline(e, n, bridge_polys) <= RAMP_RADIUS:
             dom_med = dom_window_median(dom_grid, se, sn, mask=dom_mask)
     dom_gate = dom_med if dom_med is not None else dgm - 1.0
-    if not on_structure(e, n, props, dgm, dom_gate, bridge_polys, kind=kind):
+    if not on_structure(e, n, props, dgm, dom_gate, bridge_polys, kind=kind, line_touches=line_touches):
         return {'height': dgm, 'dgm': dgm, 'dom': dom, 'on_bridge': False}
     med = max((m for m in deck_med if m is not None), default=None)
     if dom_med is not None and not bridge_tag and not l1:

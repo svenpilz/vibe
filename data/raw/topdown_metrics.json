@@ -3,23 +3,12 @@
   "dom_masked_cells": 10703,
   "elements": 1950,
   "vertices_total": 17276,
-  "vertices_on_structure": 629,
+  "vertices_on_structure": 532,
   "visibility_tol_m": 1.0,
-  "on_structure_vertices_buried_below_robust_dom": 12,
+  "on_structure_vertices_buried_below_robust_dom": 3,
   "on_structure_buried_unclamped": 0,
   "note": "buried includes clamped outliers and deck-snapped (layer=1/bridge inside bridge mask, intentional flat deck); unclamped counts only the rest",
   "violations": [
-    {
-      "osm_id": 1117478683,
-      "kind": "line",
-      "e": 387051.4,
-      "n": 5814456.6,
-      "height": 56.27,
-      "dom_window_med": 58.38,
-      "dom_raw": 58.38,
-      "clamped_outlier": true,
-      "deck_snapped": false
-    },
     {
       "osm_id": 1132062999,
       "kind": "line",
@@ -32,72 +21,6 @@
       "deck_snapped": true
     },
     {
-      "osm_id": 1155131818,
-      "kind": "line",
-      "e": 387180.6,
-      "n": 5814264.9,
-      "height": 56.27,
-      "dom_window_med": 58.79,
-      "dom_raw": 59.76,
-      "clamped_outlier": true,
-      "deck_snapped": false
-    },
-    {
-      "osm_id": 1155131818,
-      "kind": "line",
-      "e": 387195.7,
-      "n": 5814267.9,
-      "height": 56.27,
-      "dom_window_med": 61.7,
-      "dom_raw": 56.64,
-      "clamped_outlier": true,
-      "deck_snapped": false
-    },
-    {
-      "osm_id": 1155131818,
-      "kind": "line",
-      "e": 387203.3,
-      "n": 5814268.7,
-      "height": 56.27,
-      "dom_window_med": 62.74,
-      "dom_raw": 61.4,
-      "clamped_outlier": true,
-      "deck_snapped": false
-    },
-    {
-      "osm_id": 1155131875,
-      "kind": "line",
-      "e": 387180.6,
-      "n": 5814264.9,
-      "height": 56.27,
-      "dom_window_med": 58.79,
-      "dom_raw": 59.76,
-      "clamped_outlier": true,
-      "deck_snapped": false
-    },
-    {
-      "osm_id": 1279757682,
-      "kind": "line",
-      "e": 386938.1,
-      "n": 5814277.9,
-      "height": 56.27,
-      "dom_window_med": 60.35,
-      "dom_raw": 63.39,
-      "clamped_outlier": true,
-      "deck_snapped": false
-    },
-    {
-      "osm_id": 1279757682,
-      "kind": "line",
-      "e": 386947.1,
-      "n": 5814289.7,
-      "height": 56.27,
-      "dom_window_med": 60.47,
-      "dom_raw": 52.8,
-      "clamped_outlier": true,
-      "deck_snapped": false
-    },
-    {
       "osm_id": 1417398183,
       "kind": "area",
       "e": 387045.6,
@@ -118,28 +41,6 @@
       "dom_raw": 53.22,
       "clamped_outlier": false,
       "deck_snapped": true
-    },
-    {
-      "osm_id": 1436155713,
-      "kind": "line",
-      "e": 386938.1,
-      "n": 5814277.9,
-      "height": 56.27,
-      "dom_window_med": 60.35,
-      "dom_raw": 63.39,
-      "clamped_outlier": true,
-      "deck_snapped": false
-    },
-    {
-      "osm_id": 1436373931,
-      "kind": "line",
-      "e": 387051.4,
-      "n": 5814456.6,
-      "height": 56.27,
-      "dom_window_med": 58.38,
-      "dom_raw": 58.38,
-      "clamped_outlier": true,
-      "deck_snapped": false
     }
   ],
   "overlay": "topdown_dom_overlay.png"

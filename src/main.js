@@ -60,6 +60,32 @@ const CLASS_COLORS = {
   default: [0.6, 0.6, 0.65],
 };
 
+function makeAsphaltTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#909399';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 12000; i++) {
+    const g = 110 + Math.floor(Math.random() * 90);
+    ctx.fillStyle = `rgb(${g},${g},${g + Math.floor(Math.random() * 10)})`;
+    ctx.fillRect(Math.floor(Math.random() * 256), Math.floor(Math.random() * 256), 1, 1);
+  }
+  for (let i = 0; i < 50; i++) {
+    const g = 80 + Math.floor(Math.random() * 50);
+    ctx.fillStyle = `rgba(${g},${g},${g},0.45)`;
+    ctx.beginPath();
+    ctx.arc(Math.random() * 256, Math.random() * 256, 2 + Math.random() * 7, 0, 7);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const asphaltTexture = makeAsphaltTexture();
+
 function classColor(props) {
   if (props['man_made'] === 'bridge') return CLASS_COLORS.bridge;
   return CLASS_COLORS[props.highway] ?? CLASS_COLORS.default;
@@ -137,7 +163,7 @@ function rebuildOsm() {
   let nAreas = 0;
   let nLines = 0;
   let nBridge = 0;
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, map: asphaltTexture });
   let nErrors = 0;
   for (const f of renderFeatures) {
     const p = f.properties;
@@ -150,6 +176,7 @@ function rebuildOsm() {
       const opts = {
         colorFor: colorFor(p),
         areaMedian: (poly) => areaInsetDomMedian(samplers.dom, grids.dom, poly, 2.0, maskFn),
+        bridgePolys,
       };
       const geos = isArea ? buildPolygonGeometry(f, assign, opts) : buildLineGeometry(f, assign, opts);
       if (!geos) continue;

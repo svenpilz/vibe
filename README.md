@@ -133,8 +133,12 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
      `layer=1` — everything on the bridge snaps to the **deck median** of the
      containing bridge polygon, **or**
    - it is a **line** of a vehicular road (`motorway`…`unclassified`, incl. links)
-     within 120 m of a bridge outline **and** the **5×5 m window-median DOM** minus
-     DGM ≥ 2 m — this lifts the `motorway_link` ramps connecting to the bridge.
+     that **actually touches the bridge** (some vertex within 20 m of a bridge
+     outline; negative `layer` excluded) **and** lies within 120 m of a bridge
+     outline **and** the **5×5 m window-median DOM** minus DGM ≥ 2 m — this lifts
+     the `motorway_link` ramps connecting to the bridge. The touch requirement keeps
+     the halo robust: ground streets merely *near* the bridge (e.g. Beckerstraße,
+     ≥ 48 m away) are never lifted by buildings/embankment pixels in the DOM.
    Heights: on-structure **areas** get the **inset-median DOM** of their own polygon
    (computed only for bridge/`layer=1` areas), bridge/`layer=1` vertices get the
    containing bridge's **deck median** (median DOM over cell centers ≥ 2 m inside the
@@ -178,7 +182,9 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
 7. **Viewer.** Static page (no build step), three.js vendored locally.
    **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
    defaults: left-drag orbits/rotates around the target, right-drag pans,
-   mouse wheel zooms (dolly); middle-drag pans as well.
+   mouse wheel zooms (dolly); middle-drag pans as well. OSM surfaces carry a
+   procedural **asphalt texture** (world-anchored UVs, 4 m repeat, multiplied
+   with the per-class vertex colors) so height differences read by perspective.
 8. **Data flow.** `index.html` fetches `data/*.geojson`, `data/*.json` + `.bin` at
    runtime; polygons/lines and rasters are combined in the browser.
 9. **Performance.** Elevation scans that aggregate grid cells per polygon
