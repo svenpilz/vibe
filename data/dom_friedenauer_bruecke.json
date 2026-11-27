@@ -1,0 +1,16 @@
+{
+  "label": "DOM1 (Digitales Oberflaechenmodell, 1 m)",
+  "crs": "EPSG:25833 (ETRS89 / UTM zone 33N)",
+  "origin_x": 386757,
+  "origin_y": 5814001,
+  "cellsize": 1.0,
+  "ncols": 600,
+  "nrows": 600,
+  "nodata": -9999.0,
+  "value_convention": "float32 little-endian, row-major, row 0 = southernmost; cell (col,row) value is the height at pixel center (origin_x + col + 0.5, origin_y + row + 0.5), meters above DHHN2016",
+  "source_tiles": [
+    "DOM1_386_5814.zip"
+  ],
+  "source_feed": "https://gdi.berlin.de/data/dom/atom/0.atom",
+  "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2.0), (c) Geoportal Berlin"
+}

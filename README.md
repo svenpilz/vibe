@@ -1,0 +1,95 @@
+# OSM 3D Heightfield — Friedenauer Brücke, Berlin
+
+Combines OpenStreetMap polygons (`area:highway`, `man_made=bridge` around the
+**Friedenauer Brücke** in Berlin-Schöneberg) with Berlin's official 1 m height
+rasters **DGM1** and **DOM1**, to render the OSM polygons in a 3D viewer with
+Google-Earth-style mouse controls.
+
+Status: **data staged and validated; the 3D combine/render step follows the plan
+below, pending confirmation.**
+
+## Run
+
+```bash
+python3 -m http.server 8000     # then open http://localhost:8000/
+```
+
+Tests (run before every push):
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## Data (`data/`)
+
+| File | Content |
+| --- | --- |
+| `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 525 features (523 `area:highway` polygons, 2 `man_made=bridge` polygons incl. way 396510718 “Friedenauer Brücke”) |
+| `osm_friedenauer_bruecke.meta.json` | Extract metadata; bridge center in WGS84 and UTM33 (387056.77 E / 5814300.79 N) |
+| `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
+| `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
+| `raw/` | Unfiltered OSM bbox XML, filtered OSM XML, Atom feed snapshots (provenance) |
+
+Sources and licenses:
+
+- OSM: `https://api.openstreetmap.org/api/0.6/map?bbox=13.335,52.464,13.348,52.472` — © OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
+- DGM1/DOM1: Geoportal Berlin (GDI) INSPIRE download service (Atom), tiles `DGM1_386_5814.zip` / `DOM1_386_5814.zip` from `https://gdi.berlin.de/data/dgm1/atom/0.atom` and `https://gdi.berlin.de/data/dom/atom/0.atom`, distributed as 2 km × 2 km XYZ tiles (`Rechtswert Hochwert Höhe`, 1 m grid, pixel centers at .5 offsets, EPSG:25833, DHHN2016) — [dl-de/by-2.0](https://www.govdata.de/dl-de/by-2-0), © Geoportal Berlin.
+
+Re-fetch everything (stdlib only):
+
+```bash
+python3 tools/fetch_osm.py      # OSM API -> data/raw + data/*.geojson
+python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x600 grids -> data/*.bin/.json
+```
+
+## DGM vs DOM
+
+- **DGM (Digitales Geländemodell, terrain model)**: height of the *bare earth* —
+  ground surface **without** vegetation, buildings and other objects. Under the
+  Friedenauer Brücke it shows the terrain/canal bed below the deck.
+- **DOM (Digitales Oberflächenmodell, surface model)**: height of the *topmost
+  surface* — terrain **plus** all natural and man-made objects (trees, buildings,
+  and here the **bridge deck**). Berlin also publishes a bDOM (image-based DOM);
+  we use the ALS-based DOM1.
+- Consequently `DOM − DGM` = object height above ground. In our window the mean
+  difference is ≈ +7.6 m (buildings/vegetation), and at the bridge cell
+  (col 299, row 299) DOM = 53.35 m vs DGM = 45.56 m → the deck sits ≈ 7.8 m above
+  the ground. That difference is exactly what the 3D rendering exploits: bridge
+  polygons are lifted to the DOM surface, everything else lies on the DGM terrain.
+
+## Plan: combining OSM polygons with the pixel-wise elevation data
+
+1. **Common metric CRS.** Project the WGS84 GeoJSON coordinates to EPSG:25833
+   (UTM 33N) — the CRS of the DGM/DOM grids — with the same formulas as
+   `tools/utm.py` (ported to JS), then rebase all coordinates to a local origin at
+   the bridge (≈ 387057 / 5814301) so float32 rendering stays precise.
+2. **Pixel-wise sampling.** The rasters are 1 m grids stored as float32
+   (`value[row * ncols + col]`, cell center at `origin + (col+0.5, row+0.5)`).
+   For every polygon vertex — and edge points densified to ≈ 2 m spacing — sample
+   the grids **bilinearly**.
+3. **Height assignment rule.**
+   - `man_made=bridge` polygons → top surface at **DOM** (bridge deck), side walls
+     extruded down to **DGM** (ground/water below) → a real 3D bridge.
+   - `area:highway` polygons → draped on **DGM** (top = terrain height), rendered as
+     a thin surface mesh slightly above the terrain to avoid z-fighting.
+4. **Meshing (three.js).** Each polygon → `THREE.Shape` → triangulated top face
+   with per-vertex z from the sampled heights; vertical wall quads along the
+   boundary for bridges. The DGM grid itself becomes a displaced terrain mesh
+   (600×600 cells) with simple hillshade vertex colors; a toggle switches the
+   terrain between DGM and DOM.
+5. **Viewer.** Static page (no build step), three.js vendored locally.
+   **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
+   defaults: left-drag orbits/rotates around the target, right-drag pans,
+   mouse wheel zooms (dolly); middle-drag pans as well.
+6. **Data flow.** `index.html` fetches `data/*.geojson`, `data/*.json` + `.bin` at
+   runtime; polygons and rasters are combined in the browser.
+
+## Layout
+
+```
+index.html            app entry (static)
+src/main.js           data loading / viewer
+tools/                fetch_osm.py, fetch_height.py, utm.py (stdlib only)
+tests/test_data.py    data validation (unittest)
+data/                 staged datasets (+ raw/ provenance)
+```

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSM 3D Heightfield — Friedenauer Brücke, Berlin</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; background: #10141a; color: #e8ecf1; }
+  h1 { font-size: 1.3rem; }
+  #status { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 0.85rem;
+            background: #1a2029; padding: 1rem; border-radius: 8px; }
+  .ok { color: #7ee2a8; } .warn { color: #ffd479; }
+</style>
+</head>
+<body>
+<h1>OSM 3D Heightfield — Friedenauer Brücke, Berlin</h1>
+<p>Data staging page. The 3D viewer (OSM polygons combined with DGM/DOM elevation, Google-Earth-style
+mouse controls) is implemented after the approved plan — see README.md, section “Plan”.</p>
+<div id="status">loading data…</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
