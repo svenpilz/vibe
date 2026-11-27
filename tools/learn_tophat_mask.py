@@ -14,6 +14,7 @@ Pingel et al. SMRF for progressive window growth).
 Outputs data/dom_tophat_mask.bin (+ .json metrics). Requires numpy only.
 """
 import json
+import math
 import os
 import struct
 import sys
@@ -26,10 +27,12 @@ import heightfield as hf
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(REPO, 'data')
 
-SCALES = [2, 3, 4]        # window half-widths in m (diameters 5, 7, 9 m; must stay
-                          # below the bridge-deck width so decks survive)
+SCALES = [2, 4, 6, 8, 10, 12]  # window half-widths in m; road polys and line buffers are cleared afterwards
+ITERATIONS = 3            # peel repeatedly on the filtered field
+                          # pass peels another layer of a big tree crown
 THRESH = 2.0              # residual height in m that counts as an object
 DIFF_MIN = 1.0            # only consider elevated cells (DOM - DGM)
+LINE_BUFFER = 7.0         # clear this many m around highway lines (ramp ribbons)
 
 
 def opening_by_reconstruction(a, w):
@@ -54,22 +57,50 @@ def main():
     valid = (dom_a != nodata) & (dgm_a != nodata)
     diff = dom_a - dgm_a
 
-    residual = np.zeros_like(dom_a)
-    for w in SCALES:
-        op = opening_by_reconstruction(dom_a, w)
-        res = dom_a - op
-        residual = np.maximum(residual, res)
-    mask = (residual >= THRESH) & (diff >= DIFF_MIN) & valid
+    # iterative multi-scale top-hat: detect, replace detected cells by the
+    # opened (terrain-estimated) surface, repeat -> peels big crowns layer by layer
+    mask = np.zeros_like(dom_a, dtype=bool)
+    dom_f = dom_a.copy()
+    for it in range(ITERATIONS):
+        residual = np.zeros_like(dom_a)
+        best_op = None
+        for w in SCALES:
+            op = opening_by_reconstruction(dom_f, w)
+            res = dom_f - op
+            better = res > residual
+            residual = np.where(better, res, residual)
+            if best_op is None:
+                best_op = op
+            else:
+                best_op = np.where(better, op, best_op)
+        new_mask = (residual >= THRESH) & valid
+        mask |= new_mask
+        dom_f = np.where(new_mask, best_op, dom_f)
+        print(f'  pass {it + 1}: newly masked {int(new_mask.sum())}, total {int(mask.sum())}')
+    mask &= (diff >= DIFF_MIN)
 
-    # never mask road surfaces (bridge decks, area:highway incl. narrow
-    # footways/ramps): on-road objects are covered by the geometric and learned
-    # masks; the top-hat mask targets objects off the road network
+    # never mask road surfaces (bridge decks, area:highway polygons, and a
+    # buffer around highway lines so narrow ramp ribbons survive): on-road
+    # objects are covered by the geometric and learned masks
     osm = hf.dedupe_areas(hf.load_osm())
     cs = h['cellsize']
     road_polys = hf.bridge_polygons(osm)
     for f in osm['features']:
         if 'area:highway' in f['properties']:
             road_polys.extend(hf.project_ring(r) for r in hf.geojson_rings(f))
+    line_pts = []
+    for f in osm['features']:
+        if f['properties'].get('highway') and f['geometry']['type'] == 'LineString':
+            line_pts.extend(hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates'])
+    nr, nc = mask.shape
+    for e, n in line_pts:
+        col = int((e - h['origin_x']) / cs - 0.5)
+        row = int((n - h['origin_y']) / cs - 0.5)
+        for dr in range(-int(LINE_BUFFER) - 1, int(LINE_BUFFER) + 2):
+            for dc in range(-int(LINE_BUFFER) - 1, int(LINE_BUFFER) + 2):
+                rr, cc = row + dr, col + dc
+                if 0 <= rr < nr and 0 <= cc < nc and math.hypot(dr, dc) <= LINE_BUFFER:
+                    mask[rr, cc] = False
     for poly in road_polys:
         xs = [q[0] for q in poly]
         ys = [q[1] for q in poly]
