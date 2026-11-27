@@ -54,8 +54,8 @@ for (const f of osm.features) {
       boxes.push({ id: p.osm_id, cls: p['man_made'] || p['area:highway'] || p.highway, area: isArea,
                    span: +(Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z)).toFixed(1),
                    minY: +bb.min.y.toFixed(2), maxY: +bb.max.y.toFixed(2) });
-      if (p['man_made'] === 'bridge') nBridge++;
     }
+    if (p['man_made'] === 'bridge') nBridge++;
     if (isArea) nArea++; else nLine++;
   } catch (e) { errors.push(`${p.osm_id}: ${e.message}`); }
 }
