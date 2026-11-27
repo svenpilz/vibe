@@ -142,12 +142,15 @@ export function lineWidth(props) {
   return LINE_WIDTH[props.highway] ?? 3;
 }
 
+export const AREA_OFFSET = 0.3;
+export const LINE_OFFSET = 0.5;
+
 export function buildPolygonGeometry(feature, assign, opts) {
   const rings = ringsOf(feature);
   if (!rings.length) return null;
   const props = feature.properties;
   const isBridge = props['man_made'] === 'bridge';
-  const ring = rings[0];
+  const ring = projectRing(rings[0]);
   const contour = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length);
   const pts = contour.map(([x, z]) => new THREE.Vector2(x, z));
   const heights = contour.map(([x, z]) => assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties));
@@ -155,7 +158,7 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const tris = THREE.ShapeUtils.triangulateShape(contour.map(([x, z]) => new THREE.Vector2(x, z)), []);
   const positions = [];
   const colors = [];
-  const offset = isBridge ? 0 : 0.1;
+  const offset = isBridge ? 0 : AREA_OFFSET;
   contour.forEach(([x, z], i) => {
     const a = heights[i];
     positions.push(x, a.height + offset, z);
@@ -217,7 +220,7 @@ export function buildLineGeometry(feature, assign, opts) {
     const len = Math.hypot(px, pz) || 1;
     const nx = (-pz / len) * w;
     const nz = (px / len) * w;
-    const y = a.height + 0.15;
+    const y = a.height + LINE_OFFSET;
     positions.push(x + nx, y, z + nz, x - nx, y, z - nz);
     const c = opts.colorFor(a);
     colors.push(c[0], c[1], c[2], c[0], c[1], c[2]);

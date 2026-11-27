@@ -1,0 +1,82 @@
+import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repo = dirname(dirname(fileURLToPath(import.meta.url)));
+const tmp = mkdtempSync(join(tmpdir(), 'smoke-'));
+
+let src = readFileSync(join(repo, 'src/osm3d.js'), 'utf8');
+src = src.replace("from 'three'", `from ${JSON.stringify(join(repo, 'vendor/three.module.js'))}`)
+         .replace("from './utm.js'", `from ${JSON.stringify(join(repo, 'src/utm.js'))}`);
+const debugPath = join(tmp, 'osm3d_debug.mjs');
+writeFileSync(debugPath, src);
+
+const osm3d = await import(debugPath);
+const { wgs84ToUtm33 } = await import(join(repo, 'src/utm.js'));
+
+const osm = JSON.parse(readFileSync(join(repo, 'data/osm_friedenauer_bruecke.geojson'), 'utf8'));
+const domH = JSON.parse(readFileSync(join(repo, 'data/dom_friedenauer_bruecke.json'), 'utf8'));
+const domVals = new Float32Array(readFileSync(join(repo, 'data/dom_friedenauer_bruecke.bin')).buffer);
+const dgmH = JSON.parse(readFileSync(join(repo, 'data/dgm_friedenauer_bruecke.json'), 'utf8'));
+const dgmVals = new Float32Array(readFileSync(join(repo, 'data/dgm_friedenauer_bruecke.bin')).buffer);
+
+function makeSampler(header, values) {
+  const nc = header.ncols, nr = header.nrows, cs = header.cellsize;
+  return (e, n) => {
+    let col = (e - header.origin_x) / cs - 0.5, row = (n - header.origin_y) / cs - 0.5;
+    col = Math.min(Math.max(col, 0), nc - 1 - 1e-9); row = Math.min(Math.max(row, 0), nr - 1 - 1e-9);
+    const c0 = Math.floor(col), r0 = Math.floor(row), c1 = Math.min(c0 + 1, nc - 1), r1 = Math.min(r0 + 1, nr - 1);
+    const fx = col - c0, fy = row - r0;
+    const c = [values[r0*nc+c0], values[r0*nc+c1], values[r1*nc+c0], values[r1*nc+c1]];
+    return c[0]*(1-fx)*(1-fy) + c[1]*fx*(1-fy) + c[2]*(1-fx)*fy + c[3]*fx*fy;
+  };
+}
+
+const dgmS = makeSampler(dgmH, dgmVals), domS = makeSampler(domH, domVals);
+const bridgePolys = osm3d.buildBridgePolys(osm);
+const deckMed = osm3d.deckMedians(domS, { header: domH, values: domVals }, bridgePolys);
+const assign = osm3d.makeHeightAssigner(dgmS, domS, bridgePolys, deckMed);
+const colorFor = () => [0.5, 0.5, 0.5];
+
+let nArea = 0, nLine = 0, nBridge = 0; const errors = []; const boxes = [];
+for (const f of osm.features) {
+  const p = f.properties;
+  const isArea = 'area:highway' in p || p['man_made'] === 'bridge';
+  const isLine = 'highway' in p && f.geometry.type === 'LineString';
+  if (!isArea && !isLine) continue;
+  try {
+    const geos = isArea ? osm3d.buildPolygonGeometry(f, assign, { colorFor }) : osm3d.buildLineGeometry(f, assign, { colorFor });
+    if (!geos) { errors.push(`null ${p.osm_id}`); continue; }
+    for (const g of geos) {
+      g.computeBoundingBox();
+      const bb = g.boundingBox;
+      boxes.push({ id: p.osm_id, cls: p['man_made'] || p['area:highway'] || p.highway, area: isArea,
+                   span: +(Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z)).toFixed(1),
+                   minY: +bb.min.y.toFixed(2), maxY: +bb.max.y.toFixed(2) });
+      if (p['man_made'] === 'bridge') nBridge++;
+    }
+    if (isArea) nArea++; else nLine++;
+  } catch (e) { errors.push(`${p.osm_id}: ${e.message}`); }
+}
+
+const bridge = boxes.filter(b => b.cls === 'bridge');
+const areaSpans = boxes.filter(b => b.area).map(b => b.span);
+const fail = [];
+if (errors.length) fail.push(`build errors: ${errors.join('; ')}`);
+if (nArea !== 525) fail.push(`areas ${nArea} != 525 (523 area:highway + 2 bridge)`);
+if (nLine !== 1442) fail.push(`lines ${nLine} != 1442`);
+if (nBridge !== 2) fail.push(`bridge features ${nBridge} != 2`);
+const deckTops = bridge.filter(b => b.maxY > 50);
+if (bridge.length !== 4 || deckTops.length !== 2) fail.push(`bridge meshes wrong: ${JSON.stringify(bridge)}`);
+if (Math.max(...areaSpans) < 50) fail.push(`area polygons not projected (max span ${Math.max(...areaSpans)} m)`);
+const motorwayAreas = boxes.filter(b => b.area && b.cls === 'motorway');
+if (!motorwayAreas.length) fail.push('no motorway area polygons');
+
+console.log(JSON.stringify({ areas: nArea, lines: nLine, bridgeFeatures: nBridge, errors: errors.length,
+  bridge, motorwayAreas: motorwayAreas.length, maxAreaSpan: Math.max(...areaSpans) }, null, 1));
+if (fail.length) {
+  console.error('SMOKE FAIL:', fail.join(' | '));
+  process.exit(1);
+}
+console.log('SMOKE OK');

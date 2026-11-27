@@ -98,6 +98,15 @@ class TestSampler(unittest.TestCase):
         self.assertEqual(m['on_structure_buried_unclamped'], 0,
                          'on-structure vertices must be visible from above (height >= DOM - tol)')
 
+    def test_viewer_smoke_node(self):
+        import shutil
+        import subprocess
+        if not shutil.which('node'):
+            self.skipTest('node not available')
+        r = subprocess.run(['node', os.path.join(REPO, 'tools', 'smoke_viewer.mjs')],
+                           capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 class TestDomRenderMatch(unittest.TestCase):
     def test_metrics_files(self):

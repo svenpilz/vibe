@@ -64,16 +64,9 @@ function classColor(props) {
 }
 
 function colorFor(props) {
-  if (state.heightColors && luts[state.terrain]) {
-    const lut = luts[state.terrain];
-    return (a) => {
-      const c = lut(a.height);
-      return [c[0] / 255, c[1] / 255, c[2] / 255];
-    };
-  }
   const base = classColor(props);
   return () => base;
-}
+} 
 
 function buildTerrain(name) {
   const grid = grids[name];
@@ -116,7 +109,12 @@ function buildTerrain(name) {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setIndex(index);
   geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
+  }));
 }
 
 function refreshTerrain() {
@@ -136,6 +134,7 @@ function rebuildOsm() {
   let nLines = 0;
   let nBridge = 0;
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  let nErrors = 0;
   for (const f of osm.features) {
     const p = f.properties;
     const isArea = 'area:highway' in p || p['man_made'] === 'bridge';
@@ -143,20 +142,24 @@ function rebuildOsm() {
     if (isArea && !state.showAreas) continue;
     if (isLine && !state.showLines) continue;
     if (!isArea && !isLine) continue;
-    const opts = { colorFor: colorFor(p) };
-    const geos = isArea ? buildPolygonGeometry(f, assign, opts) : buildLineGeometry(f, assign, opts);
-    if (!geos) continue;
-    for (const g of geos) {
-      const m = new THREE.Mesh(g, mat);
-      m.renderOrder = p['man_made'] === 'bridge' ? 10 : isArea ? 5 : 6;
-      osmGroup.add(m);
-      if (p['man_made'] === 'bridge') nBridge++;
+    try {
+      const opts = { colorFor: colorFor(p) };
+      const geos = isArea ? buildPolygonGeometry(f, assign, opts) : buildLineGeometry(f, assign, opts);
+      if (!geos) continue;
+      for (const g of geos) {
+        const m = new THREE.Mesh(g, mat);
+        m.renderOrder = p['man_made'] === 'bridge' ? 10 : isArea ? 5 : 6;
+        osmGroup.add(m);
+        if (p['man_made'] === 'bridge') nBridge++;
+      }
+      if (isArea) nAreas++;
+      else nLines++;
+    } catch (e) {
+      nErrors++;
     }
-    if (isArea) nAreas++;
-    else nLines++;
   }
   scene.add(osmGroup);
-  statusEl.textContent = `terrain ${state.terrain.toUpperCase()} | height colors ${state.heightColors} | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
+  statusEl.textContent = `terrain ${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'}) | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines}${nErrors ? ` | build errors ${nErrors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
 }
 
 const raycaster = new THREE.Raycaster();
