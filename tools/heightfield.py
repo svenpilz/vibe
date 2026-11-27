@@ -159,6 +159,8 @@ def dist_to_bridge_outline(x, y, bridge_polys):
 def on_structure(e, n, props, dgm, dom, bridge_polys):
     if props.get('man_made') == 'bridge' or props.get('bridge') == 'yes':
         return True
+    if in_bridge_mask(e, n, bridge_polys) and str(props.get('layer')) == '1':
+        return True
     diff = dom - dgm
     if diff < STRUCT_DIFF:
         return False

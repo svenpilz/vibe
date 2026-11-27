@@ -92,6 +92,26 @@ class TestSampler(unittest.TestCase):
             a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med)
             self.assertFalse(a['on_bridge'])
 
+    def test_layer1_inside_bridge_polygon_snaps_to_bridge(self):
+        snapped = 0
+        for f in self.osm['features']:
+            p = f['properties']
+            if str(p.get('layer')) != '1' or p.get('bridge') == 'yes' or p.get('man_made') == 'bridge':
+                continue
+            pts, _ = None, None
+            g = f['geometry']
+            if g['type'] == 'LineString':
+                pts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in g['coordinates']]
+            else:
+                pts = [hf.wgs84_to_utm33(lat, lon) for ring in hf.geojson_rings(f) for lon, lat in ring]
+            for e, n in pts:
+                if hf.in_bridge_mask(e, n, self.bridges):
+                    a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med)
+                    self.assertTrue(a['on_bridge'], f'layer=1 vertex inside bridge polygon must snap to bridge (osm {p.get("osm_id")})')
+                    self.assertGreaterEqual(a['height'], a['dgm'])
+                    snapped += 1
+        self.assertGreater(snapped, 0, 'expected some layer=1 vertices inside the bridge polygon')
+
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
             m = json.load(f)

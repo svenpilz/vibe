@@ -79,6 +79,7 @@ export function distToBridgeOutline(x, z, bridgePolys) {
 
 export function onStructure(x, z, props, dgm, dom, bridgePolys) {
   if (props['man_made'] === 'bridge' || props.bridge === 'yes') return true;
+  if (inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1') return true;
   const diff = dom - dgm;
   if (diff < STRUCT_DIFF) return false;
   if (inBridgeMask(x, z, bridgePolys)) return true;
