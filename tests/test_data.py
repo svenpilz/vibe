@@ -54,6 +54,17 @@ class TestOsmData(unittest.TestCase):
         areas = [f for f in self.gj['features'] if 'area:highway' in f['properties']]
         self.assertGreater(len(areas), 100)
 
+    def test_highway_lines_present(self):
+        lines = [f for f in self.gj['features'] if 'highway' in f['properties']]
+        self.assertGreater(len(lines), 500)
+        kinds = {f['properties']['highway'] for f in lines}
+        self.assertIn('motorway', kinds)
+        self.assertIn('motorway_link', kinds)
+        on_bridge = [f for f in lines if f['properties'].get('bridge') == 'yes']
+        self.assertTrue(on_bridge, 'expected highway lines on the bridge (layer 1)')
+        under = [f for f in lines if f['properties']['highway'] == 'motorway' and f['properties'].get('bridge') != 'yes']
+        self.assertTrue(under, 'expected motorway passing under the bridge')
+
     def test_meta_bridge_utm33(self):
         e, n = self.meta['bridge']['utm33']
         be, bn = wgs84_to_utm33(BRIDGE_LAT, BRIDGE_LON)

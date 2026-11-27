@@ -24,7 +24,7 @@ python3 -m unittest discover -s tests -v
 
 | File | Content |
 | --- | --- |
-| `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 525 features (523 `area:highway` polygons, 2 `man_made=bridge` polygons incl. way 396510718 “Friedenauer Brücke”) |
+| `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 1967 features: 523 `area:highway` polygons, 2 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke”), 1442 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck |
 | `osm_friedenauer_bruecke.meta.json` | Extract metadata; bridge center in WGS84 and UTM33 (387056.77 E / 5814300.79 N) |
 | `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
@@ -67,22 +67,42 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    (`value[row * ncols + col]`, cell center at `origin + (col+0.5, row+0.5)`).
    For every polygon vertex — and edge points densified to ≈ 2 m spacing — sample
    the grids **bilinearly**.
-3. **Height assignment rule.**
-   - `man_made=bridge` polygons → top surface at **DOM** (bridge deck), side walls
-     extruded down to **DGM** (ground/water below) → a real 3D bridge.
-   - `area:highway` polygons → draped on **DGM** (top = terrain height), rendered as
-     a thin surface mesh slightly above the terrain to avoid z-fighting.
-4. **Meshing (three.js).** Each polygon → `THREE.Shape` → triangulated top face
-   with per-vertex z from the sampled heights; vertical wall quads along the
-   boundary for bridges. The DGM grid itself becomes a displaced terrain mesh
-   (600×600 cells) with simple hillshade vertex colors; a toggle switches the
-   terrain between DGM and DOM.
-5. **Viewer.** Static page (no build step), three.js vendored locally.
+3. **Height assignment rule — per vertex, using the bridge outlines as the mask.**
+   - Every vertex (polygon or line) is tested against the `man_made=bridge`
+     polygons (point-in-polygon, with a ~2 m buffer):
+     - **inside a bridge polygon → height from DOM** (deck), so `man_made=bridge`
+       outlines, the `layer=1 bridge=yes` road/footway/cycleway lines on the deck,
+       and the on-deck segments of `motorway_link` ramps all ride on the deck;
+     - **outside → height from DGM**, so `area:highway` and highway lines on the
+       ground — including the motorway passing **under** the bridge in the rail
+       cutting — are draped on the terrain.
+   - A ramp way that runs from the ground up onto the bridge gets DOM heights on
+     the deck part and DGM on the ground part, per vertex → a smooth transition.
+   - Bridge polygons additionally get side walls extruded from the deck (DOM) down
+     to local **DGM** → a real 3D bridge over the cutting.
+   - Robustness for the deck height: per-vertex DOM is clamped to
+     `[DGM(vertex), deckMedian + 3 m]`, where `deckMedian` is the median DOM over
+     grid cell centers inside the bridge polygon **inset by ~2 m**. The inset
+     polygon is only a sampling mask — the rendered mesh keeps the **original OSM
+     vertices, unmodified and in order** (vertex→height correspondence is 1:1).
+4. **Meshing (three.js).** Polygons → `THREE.Shape` → triangulated top face with
+   per-vertex z + wall quads for bridges. `highway=*` lines → thin ribbons along
+   the line at the per-vertex sampled height. The DGM grid becomes a displaced
+   terrain mesh (600×600 cells) with simple hillshade vertex colors; a toggle
+   switches the terrain between DGM and DOM. Draw order by OSM `layer` tag
+   (bridge `layer=1` last/on top); ground surfaces get a +0.1 m offset to avoid
+   z-fighting with the terrain.
+5. **Window/edge robustness.** The 600×600 m raster window is authoritative:
+   sample coordinates are clamped into the grid (no out-of-bounds), sampling is
+   bilinear with the pixel-center convention, and nodata falls back
+   nearest-valid-corner → spiral nearest-valid → the other model → window min.
+   Features fully outside the window are kept in the data but not rendered.
+6. **Viewer.** Static page (no build step), three.js vendored locally.
    **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
    defaults: left-drag orbits/rotates around the target, right-drag pans,
    mouse wheel zooms (dolly); middle-drag pans as well.
-6. **Data flow.** `index.html` fetches `data/*.geojson`, `data/*.json` + `.bin` at
-   runtime; polygons and rasters are combined in the browser.
+7. **Data flow.** `index.html` fetches `data/*.geojson`, `data/*.json` + `.bin` at
+   runtime; polygons/lines and rasters are combined in the browser.
 
 ## Layout
 

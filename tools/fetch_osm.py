@@ -17,8 +17,6 @@ BRIDGE_OSM_WAY = '396510718'
 
 BBOX = (13.335, 52.464, 13.348, 52.472)
 
-FILTER_KEYS = ('area:highway', 'man_made')
-
 UA = {'User-Agent': 'vibe-heightfield-osm3d/1.0 (OSM 3D visualizer; local research project)'}
 
 
@@ -28,7 +26,7 @@ def http_get(url, timeout=300):
 
 
 def wanted(tags):
-    return 'area:highway' in tags or tags.get('man_made') == 'bridge'
+    return 'area:highway' in tags or tags.get('man_made') == 'bridge' or 'highway' in tags
 
 
 def fetch_bbox(bbox):
@@ -141,7 +139,7 @@ def main():
         'bridge': {'osm_type': 'way', 'osm_id': int(BRIDGE_OSM_WAY), 'lat': BRIDGE_LAT, 'lon': BRIDGE_LON,
                    'utm33': [round(bridge_e, 3), round(bridge_n, 3)]},
         'bbox_wgs84': list(BBOX),
-        'filter': {'area:highway': True, 'man_made=bridge': True},
+        'filter': {'area:highway': True, 'man_made=bridge': True, 'highway=* (incl. road under the bridge and links)': True},
         'source': 'https://api.openstreetmap.org/api/0.6/map?bbox=... (ODbL, (c) OpenStreetMap contributors)',
         'counts': {'features': len(gj['features']), 'ways': len(ways), 'relations': len(relations), 'nodes': len(nodes_list)},
     }

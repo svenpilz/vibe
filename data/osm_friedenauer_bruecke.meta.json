@@ -18,13 +18,14 @@
   ],
   "filter": {
     "area:highway": true,
-    "man_made=bridge": true
+    "man_made=bridge": true,
+    "highway=* (incl. road under the bridge and links)": true
   },
   "source": "https://api.openstreetmap.org/api/0.6/map?bbox=... (ODbL, (c) OpenStreetMap contributors)",
   "counts": {
-    "features": 525,
-    "ways": 524,
+    "features": 1967,
+    "ways": 1966,
     "relations": 1,
-    "nodes": 8044
+    "nodes": 10820
   }
 }
