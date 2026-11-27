@@ -65,6 +65,66 @@ class TestSampler(unittest.TestCase):
         self.assertFalse(off['on_bridge'])
         self.assertAlmostEqual(off['height'], off['dgm'], places=6)
 
+    def test_filtered_dom_elevations(self):
+        """Default (non-structure) elevations come from the filtered DOM (masked
+        cells back to DGM): ground-level cells match the DGM, protected elevated
+        surfaces keep their DOM height, under the bridge and negative layers
+        stay at DGM."""
+        h, domv = self.dom
+        _, dgmv = self.dgm
+        mask = hf.combined_dom_mask(self.dom, hf.load_objects())
+        domf = (h, [dgmv[i] if mask[i] else domv[i] for i in range(len(domv))])
+        be, bn = hf.BRIDGE_E, hf.BRIDGE_N
+        # under the bridge (inside bridge mask, no layer=1): DGM stays authoritative
+        a = hf.assign_height(self.dgm, self.dom, be, bn, {}, self.bridges, self.deck_med, domf_grid=domf)
+        self.assertFalse(a['on_bridge'])
+        self.assertAlmostEqual(a['height'], a['dgm'], places=6)
+        # negative layer outside the bridge mask: DGM
+        e0, n0 = h['origin_x'] + 5, h['origin_y'] + 5
+        a = hf.assign_height(self.dgm, self.dom, e0, n0, {'layer': '-1'}, self.bridges, self.deck_med, domf_grid=domf)
+        self.assertAlmostEqual(a['height'], a['dgm'], places=6)
+        # ground-level residential cells: filtered DOM == DGM there
+        cs = h['cellsize']
+        prot = hf.protected_surface_mask(self.dom, self.dgm, self.osm, hf.build_dom_mask(self.dom, hf.load_objects()))
+        res = hf.residential_road_mask(self.osm, h, 3.0)
+        diffs = []
+        for i in range(len(res)):
+            if not res[i] or prot[i]:
+                continue
+            row, col = divmod(i, h['ncols'])
+            e = h['origin_x'] + (col + 0.5) * cs
+            n = h['origin_y'] + (row + 0.5) * cs
+            a = hf.assign_height(self.dgm, self.dom, e, n, {'highway': 'residential'},
+                                 self.bridges, self.deck_med, domf_grid=domf)
+            if not a['on_bridge']:
+                diffs.append(abs(a['height'] - a['dgm']))
+            if len(diffs) >= 2000:
+                break
+        self.assertGreaterEqual(len(diffs), 1000, 'need ground-level residential sample cells')
+        s = sorted(diffs)
+        pct = lambda q: s[min(len(s) - 1, int(round(q / 100.0 * (len(s) - 1))))]
+        self.assertLess(pct(50), 0.2, 'ground-level roads: median |height-dgm| must be ~0')
+        self.assertLess(pct(95), 2.5, 'ground-level roads: p95 |height-dgm| must be small')
+        # protected elevated surface outside the bridge mask: height follows the DOM
+        found = 0
+        for i in range(len(prot)):
+            if not prot[i] or mask[i] or domv[i] - dgmv[i] < 2.0:
+                continue
+            row, col = divmod(i, h['ncols'])
+            e = h['origin_x'] + (col + 0.5) * cs
+            n = h['origin_y'] + (row + 0.5) * cs
+            if hf.in_bridge_mask(e, n, self.bridges):
+                continue
+            a = hf.assign_height(self.dgm, self.dom, e, n, {'highway': 'service'},
+                                 self.bridges, self.deck_med, domf_grid=domf)
+            self.assertFalse(a['on_bridge'])
+            self.assertGreaterEqual(a['height'], a['dgm'] + 1.5,
+                                    'elevated protected surface must keep DOM height')
+            found += 1
+            if found >= 20:
+                break
+        self.assertGreaterEqual(found, 20, 'need protected elevated sample cells')
+
     def way(self, osm_id):
         return next(f for f in self.osm['features'] if f['properties'].get('osm_id') == osm_id)
 

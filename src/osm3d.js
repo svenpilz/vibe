@@ -294,7 +294,7 @@ function deckAt(x, z, bridgePolys, deckMed) {
   return undefined;
 }
 
-export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed, maskFn = null) {
+export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePolys, deckMed, maskFn = null) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
   return function assign(e, n, props, sampleOverride, areaMed, kind = 'line', lineRamp = false) {
@@ -315,7 +315,15 @@ export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed,
     }
     const dom = domSampler(se, sn);
     if (!onStructure(x, z, props, dgm, bridgePolys, kind, lineRamp)) {
-      return { height: dgm, dgm, dom, onBridge: false };
+      // default elevation: the filtered DOM (objects masked back to DGM); under
+      // the bridge footprint and for negative layers the DGM stays authoritative
+      let h = dgm;
+      if (domfSampler) {
+        let neg = false;
+        try { neg = props.layer !== undefined && props.layer !== null && parseFloat(props.layer) < 0; } catch (err) { neg = false; }
+        if (!neg && !inBridgeMask(x, z, bridgePolys)) h = Math.max(domfSampler(se, sn), dgm);
+      }
+      return { height: h, dgm, dom, onBridge: false };
     }
     let top;
     if (domMed !== null && !bridgeTag && !l1) top = domMed;

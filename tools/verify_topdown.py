@@ -61,6 +61,7 @@ def main():
     osm = hf.dedupe_areas(hf.load_osm())
     objects = hf.load_objects()
     dom_mask = hf.combined_dom_mask(dom, objects)
+    domf = (dom[0], [dgm[1][i] if dom_mask[i] else dom[1][i] for i in range(len(dom[1]))])
     bridges = hf.bridge_polygons(osm)
     deck_med = hf.deck_medians(dom, bridges, mask=dom_mask)
 
@@ -83,7 +84,7 @@ def main():
             total_verts += 1
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
                                  poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed,
-                                 dom_mask=dom_mask, line_ramp=ramp)
+                                 dom_mask=dom_mask, line_ramp=ramp, domf_grid=domf)
             if a['on_bridge']:
                 on_struct += 1
                 ref_dom = amed if (kind == 'area' and amed is not None) else hf.dom_window_median(dom, e, n, mask=dom_mask)
@@ -119,7 +120,7 @@ def main():
             pix.append((col, row))
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
                                  poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed,
-                                 dom_mask=dom_mask, line_ramp=ramp)
+                                 dom_mask=dom_mask, line_ramp=ramp, domf_grid=domf)
             color = red if (round(e, 1), round(n, 1)) in viol_set else white
             for ox in range(-1, 2):
                 for oy in range(-1, 2):

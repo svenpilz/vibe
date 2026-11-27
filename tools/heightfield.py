@@ -541,8 +541,17 @@ def deck_at(e, n, bridge_polys, deck_med):
     return None
 
 
+def _neg_layer(props):
+    layer = props.get('layer')
+    try:
+        return layer is not None and float(layer) < 0
+    except (TypeError, ValueError):
+        return False
+
+
 def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER,
-                  poly=None, kind='line', area_dom_med=None, dom_mask=None, line_ramp=False):
+                  poly=None, kind='line', area_dom_med=None, dom_mask=None, line_ramp=False,
+                  domf_grid=None):
     se, sn = (e, n)
     if poly is not None:
         se, sn = inset_sample_point(e, n, poly)
@@ -557,7 +566,13 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
         if cls in VEHICULAR and dist_to_bridge_outline(e, n, bridge_polys) <= RAMP_RADIUS:
             dom_med = dom_window_median(dom_grid, se, sn, mask=dom_mask)
     if not on_structure(e, n, props, dgm, bridge_polys, kind=kind, line_ramp=line_ramp):
-        return {'height': dgm, 'dgm': dgm, 'dom': dom, 'on_bridge': False}
+        # default elevation: the filtered DOM (objects masked back to DGM); under
+        # the bridge footprint and for negative layers the DGM stays authoritative
+        if domf_grid is not None and not _neg_layer(props) and not in_bridge_mask(e, n, bridge_polys, buffer_m):
+            height = max(sample(domf_grid, se, sn), dgm)
+        else:
+            height = dgm
+        return {'height': height, 'dgm': dgm, 'dom': dom, 'on_bridge': False}
     med = max((m for m in deck_med if m is not None), default=None)
     if dom_med is not None and not bridge_tag and not l1:
         top = dom_med

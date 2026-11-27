@@ -46,7 +46,14 @@ const learnedCells = learnedMask.reduce((a, b) => a + b, 0);
 const tophatCells = tophatMask.reduce((a, b) => a + b, 0);
 const bridgePolys = osm3d.buildBridgePolys(osm);
 const deckMed = osm3d.deckMedians(domS, domGrid, bridgePolys, maskFn);
-const assign = osm3d.makeHeightAssigner(dgmS, domS, bridgePolys, deckMed, maskFn);
+const domfVals = new Float32Array(domVals.length);
+for (let i = 0; i < domVals.length; i++) {
+  const e = domH.origin_x + (i % domH.ncols + 0.5) * domH.cellsize;
+  const n = domH.origin_y + (Math.floor(i / domH.ncols) + 0.5) * domH.cellsize;
+  domfVals[i] = maskFn(e, n) ? dgmVals[i] : domVals[i];
+}
+const domfS = makeSampler(domH, domfVals);
+const assign = osm3d.makeHeightAssigner(dgmS, domS, domfS, bridgePolys, deckMed, maskFn);
 const colorFor = () => [0.5, 0.5, 0.5];
 
 const renderFeatures = osm3d.dedupeAreas(osm.features);

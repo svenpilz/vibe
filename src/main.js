@@ -299,7 +299,7 @@ function wireUi() {
     luts.domf = luts.dom;
     bridgePolys = buildBridgePolys(osm);
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
-    assign = makeHeightAssigner(samplers.dgm, samplers.dom, bridgePolys, deckMed, maskFn);
+    assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn);
     refreshTerrain();
     rebuildOsm();
     renderer.setAnimationLoop(() => {

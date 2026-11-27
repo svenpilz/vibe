@@ -195,9 +195,12 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    **Buildings are kept**: 0.03 % of 70,624 building cells masked, unmasked building
    cells sit at median 18.4 m DOM−DGM (97.9 % > 3 m). All heights are clamped to
    `[DGM, maxDeckMedian + 3 m]`. The rendered mesh keeps the **original OSM
-   vertices, unmodified and in order** (vertex→height 1:1). All other vertices get
-   **DGM** (ground/cutting, incl. motorway areas passing *under* bridges, which
-   have no `layer=1`).
+   vertices, unmodified and in order** (vertex→height 1:1). All other vertices get the
+   **filtered DOM** (`domf`: masked object cells back to DGM) sampled at the vertex
+   (2 m inset for polygons) — so ground follows the DGM, while embankments and
+   other kept structures follow the DOM. Exception: inside the bridge footprint
+   (without `layer=1`) and for negative `layer` the **DGM** stays authoritative, so
+   the motorway passing *under* the bridge renders at ground level.
    **Safety margin against height jumps**: for polygon vertices the elevation is
    sampled at a point pulled ~2 m toward the polygon interior (verified inside,
    halving fallback) instead of exactly at the boundary vertex, so neighboring
