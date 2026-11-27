@@ -2,299 +2,11 @@
   "view": "top-down, DOM surface, all OSM elements overlaid",
   "elements": 1967,
   "vertices_total": 17975,
-  "vertices_on_structure": 1178,
+  "vertices_on_structure": 637,
   "visibility_tol_m": 1.0,
-  "on_structure_vertices_buried_below_dom": 77,
+  "on_structure_vertices_buried_below_dom": 10,
   "on_structure_buried_unclamped": 0,
   "violations": [
-    {
-      "osm_id": 396510718,
-      "kind": "area",
-      "e": 387047.9,
-      "n": 5814337.1,
-      "height": 56.27,
-      "dom": 61.85,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1101572990,
-      "kind": "line",
-      "e": 387046.7,
-      "n": 5814335.6,
-      "height": 56.27,
-      "dom": 60.57,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1101572990,
-      "kind": "line",
-      "e": 387045.7,
-      "n": 5814336.3,
-      "height": 56.27,
-      "dom": 62.12,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1116980480,
-      "kind": "area",
-      "e": 387053.6,
-      "n": 5814192.3,
-      "height": 56.27,
-      "dom": 62.78,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1116980480,
-      "kind": "area",
-      "e": 387056.1,
-      "n": 5814193.4,
-      "height": 56.27,
-      "dom": 62.25,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1116980489,
-      "kind": "area",
-      "e": 387044.8,
-      "n": 5814185.6,
-      "height": 56.27,
-      "dom": 59.76,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117203702,
-      "kind": "area",
-      "e": 387148.7,
-      "n": 5814197.6,
-      "height": 56.27,
-      "dom": 58.45,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117203703,
-      "kind": "area",
-      "e": 387148.7,
-      "n": 5814197.6,
-      "height": 56.27,
-      "dom": 57.9,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117262086,
-      "kind": "area",
-      "e": 387002.3,
-      "n": 5814321.7,
-      "height": 56.27,
-      "dom": 60.66,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117262086,
-      "kind": "area",
-      "e": 386999.5,
-      "n": 5814323.2,
-      "height": 56.27,
-      "dom": 59.89,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117262091,
-      "kind": "area",
-      "e": 387031.3,
-      "n": 5814325.7,
-      "height": 56.27,
-      "dom": 58.6,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 386998.5,
-      "n": 5814360.0,
-      "height": 56.27,
-      "dom": 59.75,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 386992.8,
-      "n": 5814363.8,
-      "height": 56.27,
-      "dom": 59.81,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 386993.5,
-      "n": 5814364.9,
-      "height": 56.27,
-      "dom": 63.31,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387002.1,
-      "n": 5814377.4,
-      "height": 56.27,
-      "dom": 59.44,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387002.8,
-      "n": 5814378.6,
-      "height": 56.27,
-      "dom": 64.3,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387011.7,
-      "n": 5814391.8,
-      "height": 56.27,
-      "dom": 65.01,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387013.5,
-      "n": 5814394.4,
-      "height": 56.27,
-      "dom": 65.19,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387018.6,
-      "n": 5814401.9,
-      "height": 56.27,
-      "dom": 63.63,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387019.9,
-      "n": 5814403.9,
-      "height": 56.27,
-      "dom": 63.09,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387031.7,
-      "n": 5814421.4,
-      "height": 56.27,
-      "dom": 57.53,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387033.2,
-      "n": 5814423.6,
-      "height": 56.27,
-      "dom": 57.37,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387038.9,
-      "n": 5814432.2,
-      "height": 56.27,
-      "dom": 58.88,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387043.2,
-      "n": 5814438.5,
-      "height": 56.27,
-      "dom": 63.96,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387045.3,
-      "n": 5814441.7,
-      "height": 56.27,
-      "dom": 65.63,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387046.0,
-      "n": 5814442.8,
-      "height": 56.27,
-      "dom": 62.42,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387031.1,
-      "n": 5814408.4,
-      "height": 56.27,
-      "dom": 60.12,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387029.2,
-      "n": 5814405.7,
-      "height": 56.27,
-      "dom": 61.73,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387025.3,
-      "n": 5814400.0,
-      "height": 56.27,
-      "dom": 59.3,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387007.1,
-      "n": 5814372.8,
-      "height": 56.27,
-      "dom": 63.04,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 387002.7,
-      "n": 5814366.1,
-      "height": 56.27,
-      "dom": 59.99,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1117478682,
-      "kind": "area",
-      "e": 386998.5,
-      "n": 5814360.0,
-      "height": 56.27,
-      "dom": 59.75,
-      "clamped_outlier": true
-    },
     {
       "osm_id": 1117478683,
       "kind": "line",
@@ -314,147 +26,75 @@
       "clamped_outlier": true
     },
     {
-      "osm_id": 1117926330,
-      "kind": "area",
-      "e": 387139.4,
-      "n": 5814310.6,
+      "osm_id": 1132062999,
+      "kind": "line",
+      "e": 387046.7,
+      "n": 5814335.6,
       "height": 56.27,
-      "dom": 63.01,
+      "dom": 60.57,
       "clamped_outlier": true
     },
     {
-      "osm_id": 1117926330,
-      "kind": "area",
-      "e": 387158.5,
-      "n": 5814335.1,
+      "osm_id": 1155131818,
+      "kind": "line",
+      "e": 387180.6,
+      "n": 5814264.9,
       "height": 56.27,
-      "dom": 65.27,
+      "dom": 59.76,
       "clamped_outlier": true
     },
     {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387206.0,
-      "n": 5814273.3,
-      "height": 56.27,
-      "dom": 61.44,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387199.3,
-      "n": 5814272.7,
-      "height": 56.27,
-      "dom": 61.6,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387194.2,
-      "n": 5814272.1,
-      "height": 56.27,
-      "dom": 62.11,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387189.1,
-      "n": 5814271.2,
-      "height": 56.27,
-      "dom": 59.0,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387182.9,
-      "n": 5814270.0,
-      "height": 56.27,
-      "dom": 62.85,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387178.7,
-      "n": 5814269.0,
-      "height": 56.27,
-      "dom": 62.68,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387177.5,
+      "osm_id": 1155131818,
+      "kind": "line",
+      "e": 387203.3,
       "n": 5814268.7,
       "height": 56.27,
-      "dom": 63.42,
+      "dom": 61.4,
       "clamped_outlier": true
     },
     {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387201.2,
-      "n": 5814264.0,
+      "osm_id": 1155131875,
+      "kind": "line",
+      "e": 387180.6,
+      "n": 5814264.9,
       "height": 56.27,
-      "dom": 66.18,
+      "dom": 59.76,
       "clamped_outlier": true
     },
     {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387203.0,
-      "n": 5814264.3,
+      "osm_id": 1279757682,
+      "kind": "line",
+      "e": 386938.1,
+      "n": 5814277.9,
       "height": 56.27,
-      "dom": 66.39,
+      "dom": 63.39,
       "clamped_outlier": true
     },
     {
-      "osm_id": 1118165319,
-      "kind": "area",
-      "e": 387204.8,
-      "n": 5814264.4,
+      "osm_id": 1436155713,
+      "kind": "line",
+      "e": 386938.1,
+      "n": 5814277.9,
       "height": 56.27,
-      "dom": 65.38,
+      "dom": 63.39,
       "clamped_outlier": true
     },
     {
-      "osm_id": 1122779581,
-      "kind": "area",
-      "e": 386992.8,
-      "n": 5814363.8,
+      "osm_id": 1436373931,
+      "kind": "line",
+      "e": 387051.4,
+      "n": 5814456.6,
       "height": 56.27,
-      "dom": 58.53,
+      "dom": 58.38,
       "clamped_outlier": true
     },
     {
-      "osm_id": 1122779581,
-      "kind": "area",
-      "e": 386998.5,
-      "n": 5814360.0,
+      "osm_id": 1436373932,
+      "kind": "line",
+      "e": 387046.0,
+      "n": 5814436.5,
       "height": 56.27,
-      "dom": 59.19,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1122779581,
-      "kind": "area",
-      "e": 386998.2,
-      "n": 5814359.5,
-      "height": 56.27,
-      "dom": 57.44,
-      "clamped_outlier": true
-    },
-    {
-      "osm_id": 1122782775,
-      "kind": "area",
-      "e": 386942.1,
-      "n": 5814277.3,
-      "height": 56.27,
-      "dom": 59.24,
+      "dom": 60.84,
       "clamped_outlier": true
     }
   ],

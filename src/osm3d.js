@@ -77,15 +77,36 @@ export function distToBridgeOutline(x, z, bridgePolys) {
   return best;
 }
 
-export function onStructure(x, z, props, dgm, dom, bridgePolys) {
+export function onStructure(x, z, props, dgm, dom, bridgePolys, kind = 'line') {
   if (props['man_made'] === 'bridge' || props.bridge === 'yes') return true;
   if (inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1') return true;
+  if (kind !== 'line') return false;
   const diff = dom - dgm;
   if (diff < STRUCT_DIFF) return false;
-  if (inBridgeMask(x, z, bridgePolys)) return true;
   const cls = props.highway ?? props['area:highway'];
   if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) return true;
   return false;
+}
+
+export function areaInsetDomMedian(domSampler, domGrid, polyLocal, insetM = BRIDGE_BUFFER) {
+  const h = domGrid.header;
+  const vals = domGrid.values;
+  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
+  const inside = [];
+  for (let row = 0; row < nr; row++) {
+    const n = h.origin_y + (row + 0.5) * cs;
+    for (let col = 0; col < nc; col++) {
+      const e = h.origin_x + (col + 0.5) * cs;
+      const x = e - ORIGIN[0], z = n - ORIGIN[1];
+      if (pointInPoly(x, z, polyLocal) && distToPolyEdges(x, z, polyLocal) >= insetM) {
+        const v = vals[row * nc + col];
+        if (v !== h.nodata) inside.push(v);
+      }
+    }
+  }
+  if (!inside.length) return null;
+  inside.sort((a, b) => a - b);
+  return inside[inside.length >> 1];
 }
 
 export function deckMedians(domSampler, domGrid, bridgePolys) {
@@ -117,17 +138,17 @@ export function deckMedians(domSampler, domGrid, bridgePolys) {
 export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
-  return function assign(e, n, props, sampleOverride) {
+  return function assign(e, n, props, sampleOverride, areaMed, kind = 'line') {
     const se = sampleOverride ? sampleOverride[0] : e;
     const sn = sampleOverride ? sampleOverride[1] : n;
     const dgm = dgmSampler(se, sn);
     const dom = domSampler(se, sn);
     const x = e - ORIGIN[0];
     const z = n - ORIGIN[1];
-    if (onStructure(x, z, props || {}, dgm, dom, bridgePolys)) {
-      let top = dom;
-      if (deckRef !== null) top = Math.min(Math.max(dom, dgm), deckRef + DECK_CLAMP);
-      else top = Math.max(dom, dgm);
+    if (onStructure(x, z, props || {}, dgm, dom, bridgePolys, kind)) {
+      let top = (kind === 'area' && areaMed !== null && areaMed !== undefined) ? areaMed : dom;
+      if (deckRef !== null) top = Math.min(Math.max(top, dgm), deckRef + DECK_CLAMP);
+      else top = Math.max(top, dgm);
       return { height: top, dgm, dom, onBridge: true };
     }
     return { height: dgm, dgm, dom, onBridge: false };
@@ -179,9 +200,10 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const ring = projectRing(rings[0]);
   const contour = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length);
   const pts = contour.map(([x, z]) => new THREE.Vector2(x, z));
+  const areaMed = opts.areaMedian ? opts.areaMedian(contour) : null;
   const heights = contour.map(([x, z]) => {
     const [sx, sz] = insetSamplePoint(x, z, contour);
-    return assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties, [sx + ORIGIN[0], sz + ORIGIN[1]]);
+    return assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties, [sx + ORIGIN[0], sz + ORIGIN[1]], areaMed, 'area');
   });
   const shape = new THREE.Shape(pts);
   const tris = THREE.ShapeUtils.triangulateShape(contour.map(([x, z]) => new THREE.Vector2(x, z)), []);
@@ -242,7 +264,7 @@ export function buildLineGeometry(feature, assign, opts) {
   const positions = [];
   const colors = [];
   const index = [];
-  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties));
+  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties, null, null, 'line'));
   pts.forEach(([x, z], i) => {
     const a = hts[i];
     const [px, pz] = i === 0 ? [pts[1][0] - x, pts[1][1] - z] : [x - pts[i - 1][0], z - pts[i - 1][1]];

@@ -48,8 +48,12 @@ class TestSampler(unittest.TestCase):
 
     def test_height_rule(self):
         be, bn = hf.BRIDGE_E, hf.BRIDGE_N
-        on = hf.assign_height(self.dgm, self.dom, be, bn, {}, self.bridges, self.deck_med)
+        on = hf.assign_height(self.dgm, self.dom, be, bn, {'man_made': 'bridge'}, self.bridges, self.deck_med)
         self.assertTrue(on['on_bridge'])
+        on_l1 = hf.assign_height(self.dgm, self.dom, be, bn, {'layer': '1'}, self.bridges, self.deck_med)
+        self.assertTrue(on_l1['on_bridge'])
+        on_ground = hf.assign_height(self.dgm, self.dom, be, bn, {}, self.bridges, self.deck_med)
+        self.assertFalse(on_ground['on_bridge'])
         self.assertGreater(on['dom'], 52.5)
         self.assertLess(on['dom'], 55.0)
         self.assertGreater(on['height'], on['dgm'] + 3.0)
@@ -122,6 +126,34 @@ class TestSampler(unittest.TestCase):
         a_in = hf.assign_height(self.dgm, self.dom, v[0], v[1], bridge['properties'], self.bridges, self.deck_med, poly=poly)
         expected = hf.sample(self.dom, sx, sy)
         self.assertAlmostEqual(a_in['height'], min(max(expected, a_in['dgm']), max(m for m in self.deck_med if m) + hf.DECK_CLAMP), places=3)
+
+    def test_motorway_areas_under_bridge_not_lifted(self):
+        for f in self.osm['features']:
+            p = f['properties']
+            if p.get('area:highway') != 'motorway' or str(p.get('layer')) == '1':
+                continue
+            for ring in hf.geojson_rings(f):
+                for lon, lat in ring:
+                    e, n = hf.wgs84_to_utm33(lat, lon)
+                    a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med,
+                                         kind='area', poly=hf.project_ring(ring))
+                    self.assertFalse(a['on_bridge'],
+                                     f'motorway area {p.get("osm_id")} without layer=1 must stay on DGM')
+
+    def test_deck_area_uses_inset_median_not_lamps(self):
+        f = next(x for x in self.osm['features'] if x['properties'].get('osm_id') == 1117262088)
+        p = f['properties']
+        self.assertEqual(str(p.get('layer')), '1')
+        poly = hf.project_ring(hf.geojson_rings(f)[0])
+        amed = hf.area_inset_dom_median(self.dom, poly)
+        self.assertIsNotNone(amed)
+        self.assertLess(amed, 55.0, 'inset median should ignore lamps/outliers')
+        for lon, lat in hf.geojson_rings(f)[0][:5]:
+            e, n = hf.wgs84_to_utm33(lat, lon)
+            a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med,
+                                 kind='area', poly=poly, area_dom_med=amed)
+            self.assertTrue(a['on_bridge'])
+            self.assertAlmostEqual(a['height'], amed, places=3)
 
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:

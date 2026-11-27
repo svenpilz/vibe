@@ -69,12 +69,15 @@ def main():
     for f in osm['features']:
         props = f['properties']
         pts, kind, poly = feature_points(f)
+        amed = hf.area_inset_dom_median(dom, poly) if (kind == 'area' and poly) else None
         for e, n in pts:
             total_verts += 1
-            a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med, poly=poly if kind == 'area' else None)
+            a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
+                                 poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed)
             if a['on_bridge']:
                 on_struct += 1
-                if a['dom'] - a['height'] > VISIBLE_TOL:
+                ref_dom = amed if (kind == 'area' and amed is not None) else a['dom']
+                if ref_dom - a['height'] > VISIBLE_TOL:
                     clamped = deck_ref is not None and a['height'] >= deck_ref + hf.DECK_CLAMP - 1e-6
                     if not clamped:
                         unclamped += 1
@@ -91,12 +94,14 @@ def main():
     for f in osm['features']:
         props = f['properties']
         pts, kind, poly = feature_points(f)
+        amed = hf.area_inset_dom_median(dom, poly) if (kind == 'area' and poly) else None
         pix = []
         for e, n in pts:
             col = int(e - h['origin_x'])
             row = nr - 1 - int(n - h['origin_y'])
             pix.append((col, row))
-            a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med, poly=poly if kind == 'area' else None)
+            a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
+                                 poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed)
             color = red if (round(e, 1), round(n, 1)) in viol_set else white
             for ox in range(-1, 2):
                 for oy in range(-1, 2):

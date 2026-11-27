@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadGrid, loadJson, makeSampler, makeLut } from './grid.js';
 import {
-  ORIGIN, buildBridgePolys, deckMedians, makeHeightAssigner,
+  ORIGIN, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
   buildPolygonGeometry, buildLineGeometry,
 } from './osm3d.js';
 
@@ -143,7 +143,10 @@ function rebuildOsm() {
     if (isLine && !state.showLines) continue;
     if (!isArea && !isLine) continue;
     try {
-      const opts = { colorFor: colorFor(p) };
+      const opts = {
+        colorFor: colorFor(p),
+        areaMedian: (poly) => areaInsetDomMedian(samplers.dom, grids.dom, poly),
+      };
       const geos = isArea ? buildPolygonGeometry(f, assign, opts) : buildLineGeometry(f, assign, opts);
       if (!geos) continue;
       for (const g of geos) {
