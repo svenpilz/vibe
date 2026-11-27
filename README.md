@@ -170,13 +170,18 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    bilinear with the pixel-center convention, and nodata falls back
    nearest-valid-corner → spiral nearest-valid → the other model → window min.
    Features fully outside the window are kept in the data but not rendered.
-6. **Viewer.** Static page (no build step), three.js vendored locally.
+6. **Deduplication.** Some OSM ways map the *same* polygon twice (e.g. a residential
+   area as two ways sharing 87/88 nodes, or a traffic island with the exact ring of the
+   road). `dedupeAreas` drops an area polygon whose outer ring shares ≥ 90 % of its
+   points (min 8) with an already-kept ring — 17 of 525 areas — so coincident polygons
+   no longer z-fight/double at ground level. Bridge polygons are never dropped.
+7. **Viewer.** Static page (no build step), three.js vendored locally.
    **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
    defaults: left-drag orbits/rotates around the target, right-drag pans,
    mouse wheel zooms (dolly); middle-drag pans as well.
-7. **Data flow.** `index.html` fetches `data/*.geojson`, `data/*.json` + `.bin` at
+8. **Data flow.** `index.html` fetches `data/*.geojson`, `data/*.json` + `.bin` at
    runtime; polygons/lines and rasters are combined in the browser.
-8. **Performance.** Elevation scans that aggregate grid cells per polygon
+9. **Performance.** Elevation scans that aggregate grid cells per polygon
    (bridge deck medians, per-area inset DOM medians) are limited to the
    polygon's bounding box instead of the full 600×600 m grid: ~35 s → ~0.6 s
    for all 524 areas in the browser (measured with node).

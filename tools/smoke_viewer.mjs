@@ -43,8 +43,10 @@ const deckMed = osm3d.deckMedians(domS, domGrid, bridgePolys, maskFn);
 const assign = osm3d.makeHeightAssigner(dgmS, domS, bridgePolys, deckMed, maskFn);
 const colorFor = () => [0.5, 0.5, 0.5];
 
+const renderFeatures = osm3d.dedupeAreas(osm.features);
+const dropped = osm.features.length - renderFeatures.length;
 let nArea = 0, nLine = 0, nBridge = 0; const errors = []; const boxes = [];
-for (const f of osm.features) {
+for (const f of renderFeatures) {
   const p = f.properties;
   const isArea = 'area:highway' in p || p['man_made'] === 'bridge';
   const isLine = 'highway' in p && f.geometry.type === 'LineString';
@@ -88,7 +90,10 @@ const bridge = boxes.filter(b => b.cls === 'bridge');
 const areaSpans = boxes.filter(b => b.area).map(b => b.span);
 const fail = [...fail0];
 if (errors.length) fail.push(`build errors: ${errors.join('; ')}`);
-if (nArea !== 525) fail.push(`areas ${nArea} != 525 (523 area:highway + 2 bridge)`);
+const expectedAreas = renderFeatures.filter(f => 'area:highway' in f.properties || f.properties['man_made'] === 'bridge').length;
+if (nArea !== expectedAreas) fail.push(`areas ${nArea} != ${expectedAreas} after dedupe`);
+if (dropped < 10) fail.push(`dedupe dropped only ${dropped} coincident area polygons`);
+if (renderFeatures.some(f => f.properties.osm_id === 1115383773)) fail.push('known duplicate area 1115383773 not deduped');
 if (nLine !== 1442) fail.push(`lines ${nLine} != 1442`);
 if (nBridge !== 2) fail.push(`bridge features ${nBridge} != 2`);
 const decks = bridge.filter(b => !b.wall);
@@ -119,7 +124,7 @@ if (Math.max(...areaSpans) < 50) fail.push(`area polygons not projected (max spa
 const motorwayAreas = boxes.filter(b => b.area && b.cls === 'motorway');
 if (!motorwayAreas.length) fail.push('no motorway area polygons');
 
-console.log(JSON.stringify({ areas: nArea, lines: nLine, bridgeFeatures: nBridge, errors: errors.length,
+console.log(JSON.stringify({ areas: nArea, lines: nLine, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length,
   bridge, motorwayAreas: motorwayAreas.length, maxAreaSpan: Math.max(...areaSpans) }, null, 1));
 if (fail.length) {
   console.error('SMOKE FAIL:', fail.join(' | '));

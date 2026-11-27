@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadGrid, loadJson, makeSampler, makeLut } from './grid.js';
 import {
   ORIGIN, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
-  buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt,
+  buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas,
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
@@ -46,6 +46,7 @@ let assign = null;
 let terrainMesh = null;
 let osmGroup = new THREE.Group();
 let maskFn = null;
+let renderFeatures = null;
 
 const CLASS_COLORS = {
   bridge: [0.75, 0.75, 0.78],
@@ -138,7 +139,7 @@ function rebuildOsm() {
   let nBridge = 0;
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   let nErrors = 0;
-  for (const f of osm.features) {
+  for (const f of renderFeatures) {
     const p = f.properties;
     const isArea = 'area:highway' in p || p['man_made'] === 'bridge';
     const isLine = 'highway' in p && f.geometry.type === 'LineString';
@@ -226,6 +227,7 @@ function wireUi() {
     samplers = { dgm: makeSampler(dgm), dom: makeSampler(dom) };
     luts = { dom: makeLut(lutDom), dgm: makeLut(lutDgm) };
     osm = osmData;
+    renderFeatures = dedupeAreas(osm.features);
     const domMask = buildDomMask(objData, dom);
     maskFn = (e, n) => maskAt(domMask, dom.header, e, n);
     bridgePolys = buildBridgePolys(osm);

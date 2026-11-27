@@ -53,6 +53,40 @@ function ringsOf(feature) {
   return [];
 }
 
+export function dedupeAreas(features) {
+  const isArea = (f) => {
+    const p = f.properties || {};
+    return 'area:highway' in p || p['man_made'] === 'bridge';
+  };
+  const infos = [];
+  for (const f of features) {
+    if (!isArea(f)) continue;
+    const rings = ringsOf(f);
+    const set = rings.length ? new Set(rings[0].map(([lon, lat]) => `${lon},${lat}`)) : new Set();
+    infos.push([f, set]);
+  }
+  const keep = new Set();
+  const kept = [];
+  for (const [f, set] of infos) {
+    if (f.properties['man_made'] === 'bridge' || set.size < 8) {
+      keep.add(f);
+      kept.push([f, set]);
+      continue;
+    }
+    let dup = false;
+    for (const [, ks] of kept) {
+      if (ks.size < 8) continue;
+      let inter = 0;
+      for (const pt of set) if (ks.has(pt)) inter++;
+      if (inter >= 0.9 * Math.min(set.size, ks.size)) { dup = true; break; }
+    }
+    if (dup) continue;
+    keep.add(f);
+    kept.push([f, set]);
+  }
+  return features.filter((f) => !isArea(f) || keep.has(f));
+}
+
 export function buildBridgePolys(osm) {
   const polys = [];
   for (const f of osm.features) {

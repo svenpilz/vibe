@@ -243,6 +243,25 @@ class TestSampler(unittest.TestCase):
         self.assertGreater(found_checked, 0, 'expected masked lamp/tree cells near the bridge')
         self.assertGreater(found_spike, 0, 'expected masked spikes that would trigger without mask')
 
+    def test_dedupe_coincident_area_polygons(self):
+        deduped = hf.dedupe_areas(self.osm)
+        areas = [f for f in deduped['features']
+                 if 'area:highway' in f['properties'] or f['properties'].get('man_made') == 'bridge']
+        self.assertEqual(len(areas), 508, '525 areas minus 17 coincident duplicates')
+        ids = {f['properties'].get('osm_id') for f in areas}
+        self.assertNotIn(1115383773, ids, 'known duplicate residential area must be dropped')
+        self.assertIn(1114964723, ids)
+        self.assertIn(396510718, ids, 'bridge polygon must never be deduped')
+        self.assertIn(341989080, ids)
+        rings = [set(map(tuple, hf.geojson_rings(f)[0])) for f in areas]
+        for i in range(len(rings)):
+            for j in range(i + 1, len(rings)):
+                if min(len(rings[i]), len(rings[j])) < 8:
+                    continue
+                inter = len(rings[i] & rings[j])
+                self.assertLess(inter, 0.9 * min(len(rings[i]), len(rings[j])),
+                                'no two rendered area rings may be coincident')
+
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
             m = json.load(f)

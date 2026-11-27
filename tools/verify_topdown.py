@@ -54,7 +54,7 @@ def draw_line(rgb, w, h, x0, y0, x1, y1, color, thick=1):
 def main():
     dgm = hf.load_grid('dgm_friedenauer_bruecke')
     dom = hf.load_grid('dom_friedenauer_bruecke')
-    osm = hf.load_osm()
+    osm = hf.dedupe_areas(hf.load_osm())
     objects = hf.load_objects()
     dom_mask = hf.build_dom_mask(dom, objects)
     bridges = hf.bridge_polygons(osm)

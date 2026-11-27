@@ -193,6 +193,40 @@ def project_ring(ring_wgs84):
     return [wgs84_to_utm33(lat, lon) for lon, lat in ring_wgs84]
 
 
+def dedupe_areas(osm):
+    def is_area(f):
+        p = f['properties']
+        return 'area:highway' in p or p.get('man_made') == 'bridge'
+    infos = []
+    for f in osm['features']:
+        if not is_area(f):
+            continue
+        rings = geojson_rings(f)
+        s = {f'{lon},{lat}' for lon, lat in rings[0]} if rings else set()
+        infos.append((f, s))
+    keep = set()
+    kept = []
+    for f, s in infos:
+        if f['properties'].get('man_made') == 'bridge' or len(s) < 8:
+            keep.add(id(f))
+            kept.append((f, s))
+            continue
+        dup = False
+        for _, ks in kept:
+            if len(ks) < 8:
+                continue
+            inter = len(s & ks)
+            if inter >= 0.9 * min(len(s), len(ks)):
+                dup = True
+                break
+        if dup:
+            continue
+        keep.add(id(f))
+        kept.append((f, s))
+    return {'type': 'FeatureCollection',
+            'features': [f for f in osm['features'] if not is_area(f) or id(f) in keep]}
+
+
 def bridge_polygons(osm):
     out = []
     for f in osm['features']:
