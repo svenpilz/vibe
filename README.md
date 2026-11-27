@@ -160,6 +160,10 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    mouse wheel zooms (dolly); middle-drag pans as well.
 7. **Data flow.** `index.html` fetches `data/*.geojson`, `data/*.json` + `.bin` at
    runtime; polygons/lines and rasters are combined in the browser.
+8. **Performance.** Elevation scans that aggregate grid cells per polygon
+   (bridge deck medians, per-area inset DOM medians) are limited to the
+   polygon's bounding box instead of the full 600×600 m grid: ~35 s → ~0.6 s
+   for all 524 areas in the browser (measured with node).
 
 ## Layout
 
