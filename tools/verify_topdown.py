@@ -15,12 +15,13 @@ VISIBLE_TOL = 1.0
 def feature_points(feature):
     g = feature['geometry']
     if g['type'] == 'LineString':
-        return [hf.wgs84_to_utm33(lat, lon) for lon, lat in g['coordinates']], 'line'
+        return [hf.wgs84_to_utm33(lat, lon) for lon, lat in g['coordinates']], 'line', None
     rings = hf.geojson_rings(feature)
     pts = []
     for ring in rings:
         pts.extend(hf.wgs84_to_utm33(lat, lon) for lon, lat in ring)
-    return pts, 'area'
+    poly = hf.project_ring(rings[0]) if rings else None
+    return pts, 'area', poly
 
 
 def set_px(rgb, w, h, x, y, color):
@@ -67,10 +68,10 @@ def main():
     unclamped = 0
     for f in osm['features']:
         props = f['properties']
-        pts, kind = feature_points(f)
+        pts, kind, poly = feature_points(f)
         for e, n in pts:
             total_verts += 1
-            a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med)
+            a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med, poly=poly if kind == 'area' else None)
             if a['on_bridge']:
                 on_struct += 1
                 if a['dom'] - a['height'] > VISIBLE_TOL:
@@ -89,13 +90,13 @@ def main():
     viol_set = {(v['e'], v['n']) for v in violations}
     for f in osm['features']:
         props = f['properties']
-        pts, kind = feature_points(f)
+        pts, kind, poly = feature_points(f)
         pix = []
         for e, n in pts:
             col = int(e - h['origin_x'])
             row = nr - 1 - int(n - h['origin_y'])
             pix.append((col, row))
-            a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med)
+            a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med, poly=poly if kind == 'area' else None)
             color = red if (round(e, 1), round(n, 1)) in viol_set else white
             for ox in range(-1, 2):
                 for oy in range(-1, 2):

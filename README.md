@@ -117,11 +117,15 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    (`value[row * ncols + col]`, cell center at `origin + (col+0.5, row+0.5)`).
    For every polygon vertex — and edge points densified to ≈ 2 m spacing — sample
    the grids **bilinearly**.
-3. **Height assignment rule — per vertex.** A vertex is *on a structure* if:
+3. **Height assignment rule — per vertex.** A vertex is *on a structure* (gets the
+   bridge elevation, i.e. DOM) if:
    - the feature is `man_made=bridge` or tagged `bridge=yes`, **or**
-   - it lies inside a `man_made=bridge` polygon (+2 m buffer) **and** the DOM is
-     ≥ 2 m above the DGM there (deck present; under-bridge ground has DOM≈DGM and
-     stays down), **or**
+   - it lies within the 2D `man_made=bridge` polygon (+2 m buffer) **and** has
+     `layer=1` — everything on the bridge (same layer, inside the bridge polygon)
+     snaps to the bridge deck, **or**
+   - it lies inside the bridge polygon (+2 m buffer) **and** the DOM is ≥ 2 m
+     above the DGM there (deck present; under-bridge ground has DOM≈DGM and stays
+     down), **or**
    - it is a vehicular road (`motorway`…`unclassified`, incl. links) within 120 m
      of a bridge outline **and** DOM−DGM ≥ 2 m — this lifts the `motorway_link`
      ramps connecting to the bridge, whose elevation is in the DOM.

@@ -117,9 +117,11 @@ export function deckMedians(domSampler, domGrid, bridgePolys) {
 export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
-  return function assign(e, n, props) {
-    const dgm = dgmSampler(e, n);
-    const dom = domSampler(e, n);
+  return function assign(e, n, props, sampleOverride) {
+    const se = sampleOverride ? sampleOverride[0] : e;
+    const sn = sampleOverride ? sampleOverride[1] : n;
+    const dgm = dgmSampler(se, sn);
+    const dom = domSampler(se, sn);
     const x = e - ORIGIN[0];
     const z = n - ORIGIN[1];
     if (onStructure(x, z, props || {}, dgm, dom, bridgePolys)) {
@@ -145,6 +147,28 @@ export function lineWidth(props) {
 
 export const AREA_OFFSET = 0.3;
 export const LINE_OFFSET = 0.5;
+export const POLY_SAMPLE_MARGIN = 2.0;
+
+export function polygonCentroid(poly) {
+  let sx = 0, sy = 0;
+  for (const [x, z] of poly) { sx += x; sy += z; }
+  return [sx / poly.length, sy / poly.length];
+}
+
+export function insetSamplePoint(x, z, poly, margin = POLY_SAMPLE_MARGIN) {
+  const [cx, cz] = polygonCentroid(poly);
+  const dx = cx - x, dz = cz - z;
+  const len = Math.hypot(dx, dz);
+  if (len === 0) return [x, z];
+  let m = margin;
+  for (let i = 0; i < 6; i++) {
+    const sx = x + (dx / len) * m;
+    const sz = z + (dz / len) * m;
+    if (pointInPoly(sx, sz, poly)) return [sx, sz];
+    m /= 2;
+  }
+  return [x, z];
+}
 
 export function buildPolygonGeometry(feature, assign, opts) {
   const rings = ringsOf(feature);
@@ -154,7 +178,10 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const ring = projectRing(rings[0]);
   const contour = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length);
   const pts = contour.map(([x, z]) => new THREE.Vector2(x, z));
-  const heights = contour.map(([x, z]) => assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties));
+  const heights = contour.map(([x, z]) => {
+    const [sx, sz] = insetSamplePoint(x, z, contour);
+    return assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties, [sx + ORIGIN[0], sz + ORIGIN[1]]);
+  });
   const shape = new THREE.Shape(pts);
   const tris = THREE.ShapeUtils.triangulateShape(contour.map(([x, z]) => new THREE.Vector2(x, z)), []);
   const positions = [];

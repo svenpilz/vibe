@@ -112,6 +112,17 @@ class TestSampler(unittest.TestCase):
                     snapped += 1
         self.assertGreater(snapped, 0, 'expected some layer=1 vertices inside the bridge polygon')
 
+    def test_polygon_inset_sampling_margin(self):
+        bridge = next(f for f in self.osm['features'] if f['properties'].get('man_made') == 'bridge' and f['properties'].get('name') == 'Friedenauer Brücke')
+        poly = hf.project_ring(hf.geojson_rings(bridge)[0])
+        v = poly[10]
+        sx, sy = hf.inset_sample_point(v[0], v[1], poly)
+        self.assertTrue(hf.point_in_poly(sx, sy, poly), 'inset sample point must stay inside the polygon')
+        self.assertGreater(hf.dist_to_poly_edges(sx, sy, poly), hf.dist_to_poly_edges(v[0], v[1], poly))
+        a_in = hf.assign_height(self.dgm, self.dom, v[0], v[1], bridge['properties'], self.bridges, self.deck_med, poly=poly)
+        expected = hf.sample(self.dom, sx, sy)
+        self.assertAlmostEqual(a_in['height'], min(max(expected, a_in['dgm']), max(m for m in self.deck_med if m) + hf.DECK_CLAMP), places=3)
+
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
             m = json.load(f)

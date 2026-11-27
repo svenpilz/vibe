@@ -16,6 +16,7 @@ BRIDGE_BUFFER = 2.0
 DECK_CLAMP = 3.0
 STRUCT_DIFF = 2.0
 RAMP_RADIUS = 120.0
+POLY_SAMPLE_MARGIN = 2.0
 VEHICULAR = {'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link',
              'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential',
              'living_street', 'unclassified', 'road'}
@@ -195,9 +196,33 @@ def deck_medians(dom_grid, bridge_polys, inset_m=BRIDGE_BUFFER):
     return medians
 
 
-def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER):
-    dgm = sample(dgm_grid, e, n)
-    dom = sample(dom_grid, e, n)
+def polygon_centroid(poly):
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    return sum(xs) / len(xs), sum(ys) / len(ys)
+
+
+def inset_sample_point(e, n, poly, margin=POLY_SAMPLE_MARGIN):
+    cx, cy = polygon_centroid(poly)
+    dx, dy = cx - e, cy - n
+    length = math.hypot(dx, dy)
+    if length == 0:
+        return e, n
+    m = margin
+    for _ in range(6):
+        sx, sy = e + dx / length * m, n + dy / length * m
+        if point_in_poly(sx, sy, poly):
+            return sx, sy
+        m /= 2
+    return e, n
+
+
+def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER, poly=None):
+    se, sn = (e, n)
+    if poly is not None:
+        se, sn = inset_sample_point(e, n, poly)
+    dgm = sample(dgm_grid, se, sn)
+    dom = sample(dom_grid, se, sn)
     if on_structure(e, n, props, dgm, dom, bridge_polys):
         med = max((m for m in deck_med if m is not None), default=None)
         top = dom
