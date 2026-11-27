@@ -62,9 +62,15 @@ for (const f of osm.features) {
   } catch (e) { errors.push(`${p.osm_id}: ${e.message}`); }
 }
 
+const northPt = osm3d.projectRing([[13.337387, 52.472]])[0];
+const eastPt = osm3d.projectRing([[13.345, 52.467178]])[0];
+const fail0 = [];
+if (!(northPt[1] < -400)) fail0.push(`north must map to -z, got ${JSON.stringify(northPt)}`);
+if (!(eastPt[0] > 400)) fail0.push(`east must map to +x, got ${JSON.stringify(eastPt)}`);
+
 const bridge = boxes.filter(b => b.cls === 'bridge');
 const areaSpans = boxes.filter(b => b.area).map(b => b.span);
-const fail = [];
+const fail = [...fail0];
 if (errors.length) fail.push(`build errors: ${errors.join('; ')}`);
 if (nArea !== 525) fail.push(`areas ${nArea} != 525 (523 area:highway + 2 bridge)`);
 if (nLine !== 1442) fail.push(`lines ${nLine} != 1442`);
@@ -86,7 +92,7 @@ for (const w of walls) {
   for (let row = 0; row < domH.nrows; row++) {
     for (let col = 0; col < domH.ncols; col++) {
       const e = domH.origin_x + col + 0.5, n = domH.origin_y + row + 0.5;
-      if (osm3d.pointInPoly(e - osm3d.ORIGIN[0], n - osm3d.ORIGIN[1], ring)) {
+      if (osm3d.pointInPoly(e - osm3d.ORIGIN[0], osm3d.ORIGIN[1] - n, ring)) {
         floor = Math.min(floor, dgmS(e, n));
       }
     }

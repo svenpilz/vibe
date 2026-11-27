@@ -42,7 +42,7 @@ export function distToPolyEdges(x, y, poly) {
 export function projectRing(ringWgs84) {
   return ringWgs84.map(([lon, lat]) => {
     const [e, n] = wgs84ToUtm33(lat, lon);
-    return [e - ORIGIN[0], n - ORIGIN[1]];
+    return [e - ORIGIN[0], ORIGIN[1] - n];
   });
 }
 
@@ -107,7 +107,7 @@ export function areaInsetDomMedian(domSampler, domGrid, polyLocal, insetM = BRID
     const n = h.origin_y + (row + 0.5) * cs;
     for (let col = col0; col <= col1; col++) {
       const e = h.origin_x + (col + 0.5) * cs;
-      const x = e - ORIGIN[0], z = n - ORIGIN[1];
+      const x = e - ORIGIN[0], z = ORIGIN[1] - n;
       if (pointInPoly(x, z, polyLocal) && distToPolyEdges(x, z, polyLocal) >= insetM) {
         const v = vals[row * h.ncols + col];
         if (v !== h.nodata) inside.push(v);
@@ -134,8 +134,8 @@ function cellRange(h, minX, minZ, maxX, maxZ) {
   const cs = h.cellsize;
   const col0 = Math.max(0, Math.floor((minX + ORIGIN[0] - h.origin_x) / cs - 0.5));
   const col1 = Math.min(h.ncols - 1, Math.ceil((maxX + ORIGIN[0] - h.origin_x) / cs - 0.5));
-  const row0 = Math.max(0, Math.floor((minZ + ORIGIN[1] - h.origin_y) / cs - 0.5));
-  const row1 = Math.min(h.nrows - 1, Math.ceil((maxZ + ORIGIN[1] - h.origin_y) / cs - 0.5));
+  const row0 = Math.max(0, Math.floor((ORIGIN[1] - maxZ - h.origin_y) / cs - 0.5));
+  const row1 = Math.min(h.nrows - 1, Math.ceil((ORIGIN[1] - minZ - h.origin_y) / cs - 0.5));
   return [col0, col1, row0, row1];
 }
 
@@ -152,7 +152,7 @@ export function deckMedians(domSampler, domGrid, bridgePolys) {
       for (let col = col0; col <= col1; col++) {
         const e = h.origin_x + (col + 0.5) * cs;
         const x = e - ORIGIN[0];
-        const z = n - ORIGIN[1];
+        const z = ORIGIN[1] - n;
         if (pointInPoly(x, z, poly) && distToPolyEdges(x, z, poly) >= BRIDGE_BUFFER) {
           const v = vals[row * h.ncols + col];
           if (v !== h.nodata) inside.push(v);
@@ -180,7 +180,7 @@ export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed)
     const sn = sampleOverride ? sampleOverride[1] : n;
     const dgm = dgmSampler(se, sn);
     const x = e - ORIGIN[0];
-    const z = n - ORIGIN[1];
+    const z = ORIGIN[1] - n;
     props = props || {};
     const bridgeTag = props['man_made'] === 'bridge' || props.bridge === 'yes';
     const l1 = inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1';
@@ -256,7 +256,7 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const areaMed = opts.areaMedian && (isBridge || String(props.layer) === '1') ? opts.areaMedian(contour) : null;
   const heights = contour.map(([x, z]) => {
     const [sx, sz] = insetSamplePoint(x, z, contour);
-    return assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties, [sx + ORIGIN[0], sz + ORIGIN[1]], areaMed, 'area');
+    return assign(x + ORIGIN[0], ORIGIN[1] - z, feature.properties, [sx + ORIGIN[0], ORIGIN[1] - sz], areaMed, 'area');
   });
   const shape = new THREE.Shape(pts);
   const tris = THREE.ShapeUtils.triangulateShape(contour.map(([x, z]) => new THREE.Vector2(x, z)), []);
@@ -310,14 +310,14 @@ export function buildLineGeometry(feature, assign, opts) {
   if (g.type !== 'LineString') return null;
   const pts = g.coordinates.map(([lon, lat]) => {
     const [e, n] = wgs84ToUtm33(lat, lon);
-    return [e - ORIGIN[0], n - ORIGIN[1]];
+    return [e - ORIGIN[0], ORIGIN[1] - n];
   });
   if (pts.length < 2) return null;
   const w = lineWidth(feature.properties) / 2;
   const positions = [];
   const colors = [];
   const index = [];
-  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties, null, null, 'line'));
+  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], ORIGIN[1] - z, feature.properties, null, null, 'line'));
   pts.forEach(([x, z], i) => {
     const a = hts[i];
     const [px, pz] = i === 0 ? [pts[1][0] - x, pts[1][1] - z] : [x - pts[i - 1][0], z - pts[i - 1][1]];

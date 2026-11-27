@@ -116,7 +116,10 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
 1. **Common metric CRS.** Project the WGS84 GeoJSON coordinates to EPSG:25833
    (UTM 33N) — the CRS of the DGM/DOM grids — with the same formulas as
    `tools/utm.py` (ported to JS), then rebase all coordinates to a local origin at
-   the bridge (≈ 387057 / 5814301) so float32 rendering stays precise.
+   the bridge (≈ 387057 / 5814301) so float32 rendering stays precise. Scene axes
+   follow the right-handed GIS convention **x = east, y = up, z = −north**, so a
+   top-down view with north up shows east to the right (not mirrored); the hover
+   readout converts back to UTM.
 2. **Pixel-wise sampling.** The rasters are 1 m grids stored as float32
    (`value[row * ncols + col]`, cell center at `origin + (col+0.5, row+0.5)`).
    For every polygon vertex — and edge points densified to ≈ 2 m spacing — sample

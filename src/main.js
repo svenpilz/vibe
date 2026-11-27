@@ -17,7 +17,7 @@ document.getElementById('app').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xdfe4ea);
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 5000);
-camera.position.set(-260, 220, 320);
+camera.position.set(-260, 220, -320);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 50, 0);
@@ -25,7 +25,7 @@ controls.enableDamping = true;
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-sun.position.set(-300, 500, -200);
+sun.position.set(-300, 500, 200);
 scene.add(sun);
 
 window.addEventListener('resize', () => {
@@ -87,7 +87,7 @@ function buildTerrain(name) {
       const v = vals[i];
       positions[i * 3] = e - ORIGIN[0];
       positions[i * 3 + 1] = v === h.nodata ? 0 : v;
-      positions[i * 3 + 2] = n - ORIGIN[1];
+      positions[i * 3 + 2] = ORIGIN[1] - n;
       let c = [0.35, 0.38, 0.42];
       if (lut) {
         const cc = lut(v === h.nodata ? 0 : v);
@@ -101,7 +101,7 @@ function buildTerrain(name) {
   for (let row = 0; row < nr - 1; row++) {
     for (let col = 0; col < nc - 1; col++) {
       const a = row * nc + col;
-      index.push(a, a + nc, a + 1, a + 1, a + nc, a + nc + 1);
+      index.push(a, a + 1, a + nc, a + 1, a + nc + 1, a + nc);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -181,7 +181,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     return;
   }
   const e = hit.point.x + ORIGIN[0];
-  const n = hit.point.z + ORIGIN[1];
+  const n = ORIGIN[1] - hit.point.z;
   const dgm = samplers.dgm(e, n);
   const dom = samplers.dom(e, n);
   readoutEl.textContent = `E ${e.toFixed(1)} N ${n.toFixed(1)} | DGM ${dgm.toFixed(2)} m | DOM ${dom.toFixed(2)} m | Δ ${(dom - dgm).toFixed(2)} m`;
