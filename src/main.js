@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadGrid, loadJson, makeSampler, makeLut } from './grid.js';
 import {
   ORIGIN, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
-  buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas,
+  buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
@@ -178,6 +178,8 @@ function rebuildOsm() {
         colorFor: colorFor(p),
         areaMedian: (poly) => areaInsetDomMedian(samplers.dom, grids.dom, poly, 2.0, maskFn),
         bridgePolys,
+        dgmAt: (e, n) => samplers.dgm(e, n),
+        domWindowMedianAt: (e, n) => domWindowMedian(samplers.dom, e, n, 2, maskFn),
       };
       const geos = isArea ? buildPolygonGeometry(f, assign, opts) : buildLineGeometry(f, assign, opts);
       if (!geos) continue;

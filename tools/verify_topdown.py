@@ -24,8 +24,8 @@ def feature_points(feature):
     return pts, 'area', poly
 
 
-def line_touches_bridge(pts, bridges):
-    return bool(pts) and min(hf.dist_to_bridge_outline(e, n, bridges) for e, n in pts) <= hf.TOUCH_RADIUS
+def line_ramp(pts, props, bridges, dgm, dom, dom_mask):
+    return hf.line_is_ramp(pts, props, dgm, dom, bridges, dom_mask=dom_mask)
 
 
 def set_px(rgb, w, h, x, y, color):
@@ -78,12 +78,12 @@ def main():
         amed = None
         if kind == 'area' and poly and (props.get('man_made') == 'bridge' or str(props.get('layer')) == '1'):
             amed = hf.area_inset_dom_median(dom, poly, mask=dom_mask)
-        touches = line_touches_bridge(pts, bridges) if kind == 'line' else True
+        ramp = line_ramp(pts, props, bridges, dgm, dom, dom_mask) if kind == 'line' else False
         for e, n in pts:
             total_verts += 1
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
                                  poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed,
-                                 dom_mask=dom_mask, line_touches=touches)
+                                 dom_mask=dom_mask, line_ramp=ramp)
             if a['on_bridge']:
                 on_struct += 1
                 ref_dom = amed if (kind == 'area' and amed is not None) else hf.dom_window_median(dom, e, n, mask=dom_mask)
@@ -111,7 +111,7 @@ def main():
         amed = None
         if kind == 'area' and poly and (props.get('man_made') == 'bridge' or str(props.get('layer')) == '1'):
             amed = hf.area_inset_dom_median(dom, poly, mask=dom_mask)
-        touches = line_touches_bridge(pts, bridges) if kind == 'line' else True
+        ramp = line_ramp(pts, props, bridges, dgm, dom, dom_mask) if kind == 'line' else False
         pix = []
         for e, n in pts:
             col = int(e - h['origin_x'])
@@ -119,7 +119,7 @@ def main():
             pix.append((col, row))
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
                                  poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed,
-                                 dom_mask=dom_mask, line_touches=touches)
+                                 dom_mask=dom_mask, line_ramp=ramp)
             color = red if (round(e, 1), round(n, 1)) in viol_set else white
             for ox in range(-1, 2):
                 for oy in range(-1, 2):

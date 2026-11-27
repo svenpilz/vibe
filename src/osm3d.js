@@ -181,16 +181,30 @@ export function domWindowMedian(domSampler, e, n, r = 2, maskFn = null) {
   return use[use.length >> 1];
 }
 
-export function onStructure(x, z, props, dgm, domGate, bridgePolys, kind = 'line', lineTouches = true) {
+export function onStructure(x, z, props, dgm, bridgePolys, kind = 'line', lineRamp = false) {
   if (props['man_made'] === 'bridge' || props.bridge === 'yes') return true;
   if (inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1') return true;
   if (kind !== 'line') return false;
   const layerNum = Number(props.layer);
   if (Number.isFinite(layerNum) && layerNum < 0) return false;
-  if (!lineTouches) return false;
-  if (domGate - dgm < STRUCT_DIFF) return false;
+  if (!lineRamp) return false;
   const cls = props.highway ?? props['area:highway'];
   if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) return true;
+  return false;
+}
+
+export function lineIsRamp(pts, props, dgmAt, domWindowMedianAt, bridgePolys) {
+  const cls = props.highway ?? props['area:highway'];
+  if (!VEHICULAR.has(cls)) return false;
+  const layerNum = Number(props.layer);
+  if (Number.isFinite(layerNum) && layerNum < 0) return false;
+  if (!pts.some(([x, z]) => distToBridgeOutline(x, z, bridgePolys) <= TOUCH_RADIUS)) return false;
+  for (const [x, z] of pts) {
+    if (distToBridgeOutline(x, z, bridgePolys) > RAMP_RADIUS) continue;
+    const e = x + ORIGIN[0];
+    const n = ORIGIN[1] - z;
+    if (domWindowMedianAt(e, n) - dgmAt(e, n) >= STRUCT_DIFF) return true;
+  }
   return false;
 }
 
@@ -283,7 +297,7 @@ function deckAt(x, z, bridgePolys, deckMed) {
 export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed, maskFn = null) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
-  return function assign(e, n, props, sampleOverride, areaMed, kind = 'line', lineTouches = true) {
+  return function assign(e, n, props, sampleOverride, areaMed, kind = 'line', lineRamp = false) {
     const se = sampleOverride ? sampleOverride[0] : e;
     const sn = sampleOverride ? sampleOverride[1] : n;
     const dgm = dgmSampler(se, sn);
@@ -293,14 +307,14 @@ export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed,
     const bridgeTag = props['man_made'] === 'bridge' || props.bridge === 'yes';
     const l1 = inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1';
     let domMed = null;
-    if (kind === 'line' && !bridgeTag && lineTouches) {
+    if (kind === 'line' && !bridgeTag && lineRamp) {
       const cls = props.highway ?? props['area:highway'];
       if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) {
         domMed = domWindowMedian(domSampler, se, sn, 2, maskFn);
       }
     }
     const dom = domSampler(se, sn);
-    if (!onStructure(x, z, props, dgm, domMed !== null ? domMed : dgm - 1, bridgePolys, kind, lineTouches)) {
+    if (!onStructure(x, z, props, dgm, bridgePolys, kind, lineRamp)) {
       return { height: dgm, dgm, dom, onBridge: false };
     }
     let top;
@@ -430,14 +444,14 @@ export function buildLineGeometry(feature, assign, opts) {
   });
   if (pts.length < 2) return null;
   const w = lineWidth(feature.properties) / 2;
-  const touches = opts.bridgePolys
-    ? pts.some(([x, z]) => distToBridgeOutline(x, z, opts.bridgePolys) <= TOUCH_RADIUS)
-    : true;
+  const ramp = opts.bridgePolys && opts.dgmAt && opts.domWindowMedianAt
+    ? lineIsRamp(pts, feature.properties, opts.dgmAt, opts.domWindowMedianAt, opts.bridgePolys)
+    : false;
   const positions = [];
   const colors = [];
   const uvs = [];
   const index = [];
-  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], ORIGIN[1] - z, feature.properties, null, null, 'line', touches));
+  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], ORIGIN[1] - z, feature.properties, null, null, 'line', ramp));
   pts.forEach(([x, z], i) => {
     const a = hts[i];
     const [px, pz] = i === 0 ? [pts[1][0] - x, pts[1][1] - z] : [x - pts[i - 1][0], z - pts[i - 1][1]];

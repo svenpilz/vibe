@@ -18,6 +18,7 @@ class TestSampler(unittest.TestCase):
         cls.osm = hf.load_osm()
         cls.bridges = hf.bridge_polygons(cls.osm)
         cls.deck_med = hf.deck_medians(cls.dom, cls.bridges)
+        cls.mask = hf.build_dom_mask(cls.dom, hf.load_objects())
 
     def test_sample_exact_at_cell_centers(self):
         h, vals = self.dgm
@@ -73,13 +74,34 @@ class TestSampler(unittest.TestCase):
             p = f['properties']
             assert p['highway'] == 'motorway_link' and p.get('bridge') != 'yes'
             verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
-            touches = min(hf.dist_to_bridge_outline(e, n, self.bridges) for e, n in verts) <= hf.TOUCH_RADIUS
-            self.assertTrue(touches, f'way {wid} should touch the bridge')
+            ramp = hf.line_is_ramp(verts, p, self.dgm, self.dom, self.bridges, dom_mask=self.mask)
+            self.assertTrue(ramp, f'way {wid} should be detected as a ramp line')
             e, n = min(verts, key=lambda v: abs(v[0] - expect_e))
-            a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med, line_touches=touches)
+            a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med,
+                                 dom_mask=self.mask, line_ramp=ramp)
             self.assertTrue(a['on_bridge'], f'way {wid} ramp vertex should be on structure')
             self.assertAlmostEqual(a['height'], expect_h, delta=1.0)
             self.assertGreater(a['height'], a['dgm'] + 3.0)
+
+    def test_ramp_lines_are_continuous(self):
+        checked = 0
+        for f in self.osm['features']:
+            p = f['properties']
+            if p.get('highway') not in hf.VEHICULAR or f['geometry']['type'] != 'LineString':
+                continue
+            verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+            ramp = hf.line_is_ramp(verts, p, self.dgm, self.dom, self.bridges, dom_mask=self.mask)
+            if not ramp:
+                continue
+            checked += 1
+            hs = [hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med,
+                                   dom_mask=self.mask, line_ramp=ramp)
+                  for e, n in verts]
+            for (e, n), a in zip(verts, hs):
+                if hf.dist_to_bridge_outline(e, n, self.bridges) <= hf.RAMP_RADIUS:
+                    self.assertTrue(a['on_bridge'],
+                                    f'ramp line {p.get("osm_id")} must not flicker off inside the halo')
+        self.assertGreater(checked, 0, 'expected at least one ramp line')
 
     def test_beckerstrasse_stays_on_ground(self):
         beck = [f for f in self.osm['features'] if f['properties'].get('name') == 'Beckerstraße']
@@ -87,10 +109,11 @@ class TestSampler(unittest.TestCase):
         for f in beck:
             p = f['properties']
             verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
-            touches = min(hf.dist_to_bridge_outline(e, n, self.bridges) for e, n in verts) <= hf.TOUCH_RADIUS
-            self.assertFalse(touches, 'Beckerstraße must not touch the bridge (halo must not apply)')
+            ramp = hf.line_is_ramp(verts, p, self.dgm, self.dom, self.bridges, dom_mask=self.mask)
+            self.assertFalse(ramp, 'Beckerstraße must not be a ramp line (halo must not apply)')
             for e, n in verts:
-                a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med, line_touches=touches)
+                a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med,
+                                     dom_mask=self.mask, line_ramp=ramp)
                 self.assertFalse(a['on_bridge'],
                                  f'Beckerstraße vertex must stay on the ground (osm {p.get("osm_id")})')
                 self.assertAlmostEqual(a['height'], a['dgm'], places=6)
@@ -100,9 +123,12 @@ class TestSampler(unittest.TestCase):
         p = f['properties']
         self.assertEqual(str(p.get('layer')), '-1')
         verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+        ramp = hf.line_is_ramp(verts, p, self.dgm, self.dom, self.bridges, dom_mask=self.mask)
+        self.assertFalse(ramp, 'layer<0 lines (under the bridge) must never be ramp lines')
         e, n = verts[0]
-        a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med, line_touches=True)
-        self.assertFalse(a['on_bridge'], 'layer<0 lines (under the bridge) must not use the DOM ramp rule')
+        a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med,
+                             dom_mask=self.mask, line_ramp=True)
+        self.assertFalse(a['on_bridge'], 'layer<0 lines must not use the DOM ramp rule')
 
     def test_under_bridge_motorway_stays_on_dgm(self):
         f = self.way(4472037)
@@ -158,7 +184,10 @@ class TestSampler(unittest.TestCase):
         p = f['properties']
         verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
         e, n = min(verts, key=lambda v: abs(v[0] - 387046.8))
-        a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med)
+        ramp = hf.line_is_ramp(verts, p, self.dgm, self.dom, self.bridges, dom_mask=self.mask)
+        self.assertTrue(ramp)
+        a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med,
+                             dom_mask=self.mask, line_ramp=ramp)
         self.assertTrue(a['on_bridge'])
         med = max(m for m in self.deck_med if m is not None)
         wmed = hf.dom_window_median(self.dom, e, n)
@@ -172,16 +201,16 @@ class TestSampler(unittest.TestCase):
             for col in range(0, h['ncols'], 2):
                 e = h['origin_x'] + col + 0.5
                 n = h['origin_y'] + row + 0.5
-                if hf.dist_to_bridge_outline(e, n, self.bridges) > hf.RAMP_RADIUS:
+                if hf.dist_to_bridge_outline(e, n, self.bridges) > hf.TOUCH_RADIUS:
                     continue
                 dgm = hf.sample(self.dgm, e, n)
                 raw = hf.sample(self.dom, e, n)
                 wmed = hf.dom_window_median(self.dom, e, n)
                 if raw - dgm >= hf.STRUCT_DIFF and wmed - dgm < hf.STRUCT_DIFF:
-                    a = hf.assign_height(self.dgm, self.dom, e, n, {'highway': 'motorway'},
-                                         self.bridges, self.deck_med)
-                    self.assertFalse(a['on_bridge'],
-                                     'isolated DOM spike (lamp/tree pixel) must not trigger on-structure')
+                    ramp = hf.line_is_ramp([(e, n)], {'highway': 'motorway'}, self.dgm, self.dom,
+                                           self.bridges)
+                    self.assertFalse(ramp,
+                                     'isolated DOM spike (lamp/tree pixel) must not trigger the ramp rule')
                     found += 1
                     if found >= 3:
                         return
