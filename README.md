@@ -15,6 +15,20 @@ verification of the rendering against the official DOM (see “Verification”).
 python3 -m http.server 8000     # then open http://localhost:8000/
 ```
 
+## Deploy (GitHub Pages)
+
+The repo's Pages site (`build_type: workflow`, public) is served by
+`.github/workflows/pages.yml` (same file as on `main`): on push to `heightfield`
+it runs `npm install` + `npm run build -- --outDir ../dist/vibe-heightfield
+--emptyOutDir` in a `heightfield` checkout. Our `npm run build`
+(`tools/build_static.mjs`) copies the static app (`index.html`, `src/`, `data/`,
+`vendor/`) into that outDir, so the app is deployed as-is at:
+
+**https://svenpilz.github.io/vibe/vibe-heightfield/**
+
+(All asset paths in `index.html` are relative, so the subfolder deployment works
+unchanged.)
+
 Controls (Google Earth style, three.js `OrbitControls` defaults): **left-drag
 orbit, right-drag pan, wheel zoom**. Panel: terrain DGM/DOM toggle, height-color
 mode (official palette), area/line toggles; hover shows DGM/DOM at the cursor.

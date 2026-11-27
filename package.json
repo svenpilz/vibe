@@ -1,0 +1,11 @@
+{
+  "name": "vibe-heightfield-osm3d",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "OSM 3D heightfield visualizer - Friedenauer Bruecke, Berlin (static, no bundler needed)",
+  "scripts": {
+    "build": "node tools/build_static.mjs",
+    "test": "python3 -m unittest discover -s tests"
+  }
+}
