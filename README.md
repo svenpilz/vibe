@@ -182,9 +182,11 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
 7. **Viewer.** Static page (no build step), three.js vendored locally.
    **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
    defaults: left-drag orbits/rotates around the target, right-drag pans,
-   mouse wheel zooms (dolly); middle-drag pans as well. OSM surfaces carry a
-   procedural **asphalt texture** (world-anchored UVs, 4 m repeat, multiplied
-   with the per-class vertex colors) so height differences read by perspective.
+   mouse wheel zooms (dolly); middle-drag pans as well. OSM surfaces use an
+   **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
+   fake "shadow") with a procedural **asphalt texture** (world-anchored UVs,
+   4 m repeat, high-contrast noise, multiplied with the per-class vertex
+   colors) so height differences read by perspective.
 8. **Data flow.** `index.html` fetches `data/*.geojson`, `data/*.json` + `.bin` at
    runtime; polygons/lines and rasters are combined in the browser.
 9. **Performance.** Elevation scans that aggregate grid cells per polygon
