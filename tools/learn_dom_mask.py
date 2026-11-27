@@ -107,7 +107,10 @@ def label_masks(h, dom, objects, osm):
     bridges = hf.bridge_polygons(osm)
     for f in osm['features']:
         p = f['properties']
-        if p.get('man_made') == 'bridge' or (str(p.get('layer')) == '1' and 'area:highway' in p):
+        # every area:highway polygon is a road surface (elevated ones pass the
+        # diff >= 1 m filter; this teaches the classifier that ramp plateaus and
+        # their feature edges are road, not objects)
+        if p.get('man_made') == 'bridge' or 'area:highway' in p:
             for ring in hf.geojson_rings(f):
                 poly = hf.project_ring(ring)
                 xs = [q[0] for q in poly]
@@ -181,7 +184,10 @@ def main():
     proba = best_model.predict_proba(F[eligible])[:, 1]
     learned = np.zeros(dom.shape, dtype=bool)
     learned[sl, sl][eligible] = proba >= THRESH
-    learned[sl, sl] &= ~bridge_only  # never mask the bridge deck itself
+    # protect flat bridge-deck cells (trained as "road") from any false positive:
+    # inside bridge polygons, only keep detections that are clear local peaks
+    deck_flat = F[..., 2] < 1.0
+    learned[sl, sl] &= ~(bridge_only & deck_flat)
 
     # sanity metrics on labeled cells
     y_true = obj_gt[train].astype(int)
