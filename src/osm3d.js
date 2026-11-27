@@ -77,13 +77,73 @@ export function distToBridgeOutline(x, z, bridgePolys) {
   return best;
 }
 
-export function domWindowMedian(domSampler, e, n, r = 2) {
+export function objectRadius(props) {
+  if (props.highway === 'street_lamp') return 2.0;
+  if (props.natural === 'tree') {
+    const d = parseFloat(props.diameter ?? props.width ?? props.crown_diameter);
+    if (Number.isFinite(d)) return Math.min(Math.max(d / 2, 2.0), 8.0);
+    return 3.0;
+  }
+  return 3.0;
+}
+
+function markCircle(mask, h, e, n, r) {
+  const cs = h.cellsize;
+  const col0 = Math.max(0, Math.floor((e - r - h.origin_x) / cs - 0.5));
+  const col1 = Math.min(h.ncols - 1, Math.ceil((e + r - h.origin_x) / cs - 0.5));
+  const row0 = Math.max(0, Math.floor((n - r - h.origin_y) / cs - 0.5));
+  const row1 = Math.min(h.nrows - 1, Math.ceil((n + r - h.origin_y) / cs - 0.5));
+  for (let row = row0; row <= row1; row++) {
+    const nn = h.origin_y + (row + 0.5) * cs;
+    for (let col = col0; col <= col1; col++) {
+      const ee = h.origin_x + (col + 0.5) * cs;
+      if (Math.hypot(ee - e, nn - n) <= r) mask[row * h.ncols + col] = 1;
+    }
+  }
+}
+
+export function buildDomMask(objects, domGrid) {
+  const h = domGrid.header;
+  const mask = new Uint8Array(h.ncols * h.nrows);
+  for (const f of objects.features) {
+    const r = objectRadius(f.properties || {});
+    const g = f.geometry;
+    if (g.type === 'Point') {
+      const [e, n] = wgs84ToUtm33(g.coordinates[1], g.coordinates[0]);
+      markCircle(mask, h, e, n, r);
+    } else if (g.type === 'LineString') {
+      const pts = g.coordinates.map(([lon, lat]) => wgs84ToUtm33(lat, lon));
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [e0, n0] = pts[i];
+        const [e1, n1] = pts[i + 1];
+        const steps = Math.max(1, Math.ceil(Math.hypot(e1 - e0, n1 - n0)));
+        for (let s = 0; s <= steps; s++) markCircle(mask, h, e0 + ((e1 - e0) * s) / steps, n0 + ((n1 - n0) * s) / steps, r);
+      }
+    }
+  }
+  return mask;
+}
+
+export function maskAt(mask, h, e, n) {
+  const cs = h.cellsize;
+  const col = Math.min(Math.max(Math.floor((e - h.origin_x) / cs - 0.5), 0), h.ncols - 1);
+  const row = Math.min(Math.max(Math.floor((n - h.origin_y) / cs - 0.5), 0), h.nrows - 1);
+  return mask[row * h.ncols + col] === 1;
+}
+
+export function domWindowMedian(domSampler, e, n, r = 2, maskFn = null) {
+  const all = [];
   const vals = [];
   for (let dn = -r; dn <= r; dn++) {
-    for (let de = -r; de <= r; de++) vals.push(domSampler(e + de, n + dn));
+    for (let de = -r; de <= r; de++) {
+      const v = domSampler(e + de, n + dn);
+      all.push(v);
+      if (!maskFn || !maskFn(e + de, n + dn)) vals.push(v);
+    }
   }
-  vals.sort((a, b) => a - b);
-  return vals[vals.length >> 1];
+  const use = vals.length >= 5 ? vals : all;
+  use.sort((a, b) => a - b);
+  return use[use.length >> 1];
 }
 
 export function onStructure(x, z, props, dgm, domGate, bridgePolys, kind = 'line') {
@@ -96,13 +156,14 @@ export function onStructure(x, z, props, dgm, domGate, bridgePolys, kind = 'line
   return false;
 }
 
-export function areaInsetDomMedian(domSampler, domGrid, polyLocal, insetM = BRIDGE_BUFFER) {
+export function areaInsetDomMedian(domSampler, domGrid, polyLocal, insetM = BRIDGE_BUFFER, maskFn = null) {
   const h = domGrid.header;
   const vals = domGrid.values;
   const cs = h.cellsize;
   const [minX, minZ, maxX, maxZ] = polyBBox(polyLocal);
   const [col0, col1, row0, row1] = cellRange(h, minX, minZ, maxX, maxZ);
   const inside = [];
+  const insideAll = [];
   for (let row = row0; row <= row1; row++) {
     const n = h.origin_y + (row + 0.5) * cs;
     for (let col = col0; col <= col1; col++) {
@@ -110,13 +171,17 @@ export function areaInsetDomMedian(domSampler, domGrid, polyLocal, insetM = BRID
       const x = e - ORIGIN[0], z = ORIGIN[1] - n;
       if (pointInPoly(x, z, polyLocal) && distToPolyEdges(x, z, polyLocal) >= insetM) {
         const v = vals[row * h.ncols + col];
-        if (v !== h.nodata) inside.push(v);
+        if (v !== h.nodata) {
+          insideAll.push(v);
+          if (!maskFn || !maskFn(e, n)) inside.push(v);
+        }
       }
     }
   }
-  if (!inside.length) return null;
-  inside.sort((a, b) => a - b);
-  return inside[inside.length >> 1];
+  const use = inside.length ? inside : insideAll;
+  if (!use.length) return null;
+  use.sort((a, b) => a - b);
+  return use[use.length >> 1];
 }
 
 function polyBBox(poly) {
@@ -139,7 +204,7 @@ function cellRange(h, minX, minZ, maxX, maxZ) {
   return [col0, col1, row0, row1];
 }
 
-export function deckMedians(domSampler, domGrid, bridgePolys) {
+export function deckMedians(domSampler, domGrid, bridgePolys, maskFn = null) {
   const h = domGrid.header;
   const vals = domGrid.values;
   const cs = h.cellsize;
@@ -147,6 +212,7 @@ export function deckMedians(domSampler, domGrid, bridgePolys) {
     const [minX, minZ, maxX, maxZ] = polyBBox(poly);
     const [col0, col1, row0, row1] = cellRange(h, minX, minZ, maxX, maxZ);
     const inside = [];
+    const insideAll = [];
     for (let row = row0; row <= row1; row++) {
       const n = h.origin_y + (row + 0.5) * cs;
       for (let col = col0; col <= col1; col++) {
@@ -155,13 +221,17 @@ export function deckMedians(domSampler, domGrid, bridgePolys) {
         const z = ORIGIN[1] - n;
         if (pointInPoly(x, z, poly) && distToPolyEdges(x, z, poly) >= BRIDGE_BUFFER) {
           const v = vals[row * h.ncols + col];
-          if (v !== h.nodata) inside.push(v);
+          if (v !== h.nodata) {
+            insideAll.push(v);
+            if (!maskFn || !maskFn(e, n)) inside.push(v);
+          }
         }
       }
     }
-    if (!inside.length) return null;
-    inside.sort((a, b) => a - b);
-    return inside[inside.length >> 1];
+    const use = inside.length ? inside : insideAll;
+    if (!use.length) return null;
+    use.sort((a, b) => a - b);
+    return use[use.length >> 1];
   });
 }
 
@@ -172,7 +242,7 @@ function deckAt(x, z, bridgePolys, deckMed) {
   return undefined;
 }
 
-export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed) {
+export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed, maskFn = null) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
   return function assign(e, n, props, sampleOverride, areaMed, kind = 'line') {
@@ -188,7 +258,7 @@ export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed)
     if (kind === 'line' && !bridgeTag) {
       const cls = props.highway ?? props['area:highway'];
       if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) {
-        domMed = domWindowMedian(domSampler, se, sn);
+        domMed = domWindowMedian(domSampler, se, sn, 2, maskFn);
       }
     }
     const dom = domSampler(se, sn);
@@ -200,8 +270,8 @@ export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed)
     else if (kind === 'area' && areaMed !== null && areaMed !== undefined) top = areaMed;
     else if (bridgeTag || l1) {
       top = deckAt(x, z, bridgePolys, deckMed);
-      if (top === null || top === undefined) top = domWindowMedian(domSampler, se, sn);
-    } else top = domWindowMedian(domSampler, se, sn);
+      if (top === null || top === undefined) top = domWindowMedian(domSampler, se, sn, 2, maskFn);
+    } else top = domWindowMedian(domSampler, se, sn, 2, maskFn);
     if (deckRef !== null) top = Math.min(Math.max(top, dgm), deckRef + DECK_CLAMP);
     else top = Math.max(top, dgm);
     return { height: top, dgm, dom, onBridge: true };

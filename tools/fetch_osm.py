@@ -29,6 +29,10 @@ def wanted(tags):
     return 'area:highway' in tags or tags.get('man_made') == 'bridge' or 'highway' in tags
 
 
+def wanted_object(tags):
+    return tags.get('highway') == 'street_lamp' or tags.get('natural') in ('tree', 'tree_row')
+
+
 def fetch_bbox(bbox):
     minlon, minlat, maxlon, maxlat = bbox
     url = f'https://api.openstreetmap.org/api/0.6/map?bbox={minlon},{minlat},{maxlon},{maxlat}'
@@ -115,6 +119,29 @@ def to_geojson(nodes, ways, relations, all_ways_by_id):
     return {'type': 'FeatureCollection', 'features': features}
 
 
+def extract_objects(root):
+    nodes = {n.get('id'): n for n in root.findall('node')}
+    features = []
+    for n in root.findall('node'):
+        tags = tags_of(n)
+        if not wanted_object(tags):
+            continue
+        features.append({'type': 'Feature',
+                         'properties': dict(tags, osm_type='node', osm_id=int(n.get('id'))),
+                         'geometry': {'type': 'Point', 'coordinates': [float(n.get('lon')), float(n.get('lat'))]}})
+    for w in root.findall('way'):
+        tags = tags_of(w)
+        if not wanted_object(tags):
+            continue
+        coords = way_coords(w, nodes)
+        if len(coords) < 2:
+            continue
+        features.append({'type': 'Feature',
+                         'properties': dict(tags, osm_type='way', osm_id=int(w.get('id'))),
+                         'geometry': {'type': 'LineString', 'coordinates': coords}})
+    return {'type': 'FeatureCollection', 'features': features}
+
+
 def main():
     os.makedirs(RAW, exist_ok=True)
     os.makedirs(DATA, exist_ok=True)
@@ -146,6 +173,15 @@ def main():
     with open(os.path.join(DATA, 'osm_friedenauer_bruecke.meta.json'), 'w', encoding='utf-8') as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     print('geojson ->', gj_path, len(gj['features']), 'features')
+    obj = extract_objects(root)
+    obj_path = os.path.join(DATA, 'osm_objects_friedenauer_bruecke.geojson')
+    with open(obj_path, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=False)
+    meta['objects_filter'] = {'highway=street_lamp': True, 'natural=tree': True, 'natural=tree_row': True}
+    meta['counts']['object_features'] = len(obj['features'])
+    with open(os.path.join(DATA, 'osm_friedenauer_bruecke.meta.json'), 'w', encoding='utf-8') as f:
+        json.dump(meta, f, ensure_ascii=False, indent=2)
+    print('objects geojson ->', obj_path, len(obj['features']), 'features')
 
 
 if __name__ == '__main__':

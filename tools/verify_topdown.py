@@ -55,8 +55,10 @@ def main():
     dgm = hf.load_grid('dgm_friedenauer_bruecke')
     dom = hf.load_grid('dom_friedenauer_bruecke')
     osm = hf.load_osm()
+    objects = hf.load_objects()
+    dom_mask = hf.build_dom_mask(dom, objects)
     bridges = hf.bridge_polygons(osm)
-    deck_med = hf.deck_medians(dom, bridges)
+    deck_med = hf.deck_medians(dom, bridges, mask=dom_mask)
 
     h = dgm[0]
     nc, nr = h['ncols'], h['nrows']
@@ -71,14 +73,15 @@ def main():
         pts, kind, poly = feature_points(f)
         amed = None
         if kind == 'area' and poly and (props.get('man_made') == 'bridge' or str(props.get('layer')) == '1'):
-            amed = hf.area_inset_dom_median(dom, poly)
+            amed = hf.area_inset_dom_median(dom, poly, mask=dom_mask)
         for e, n in pts:
             total_verts += 1
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
-                                 poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed)
+                                 poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed,
+                                 dom_mask=dom_mask)
             if a['on_bridge']:
                 on_struct += 1
-                ref_dom = amed if (kind == 'area' and amed is not None) else hf.dom_window_median(dom, e, n)
+                ref_dom = amed if (kind == 'area' and amed is not None) else hf.dom_window_median(dom, e, n, mask=dom_mask)
                 if ref_dom - a['height'] > VISIBLE_TOL:
                     clamped = deck_ref is not None and a['height'] >= deck_ref + hf.DECK_CLAMP - 1e-6
                     deck_snapped = (hf.in_bridge_mask(e, n, bridges)
@@ -102,14 +105,15 @@ def main():
         pts, kind, poly = feature_points(f)
         amed = None
         if kind == 'area' and poly and (props.get('man_made') == 'bridge' or str(props.get('layer')) == '1'):
-            amed = hf.area_inset_dom_median(dom, poly)
+            amed = hf.area_inset_dom_median(dom, poly, mask=dom_mask)
         pix = []
         for e, n in pts:
             col = int(e - h['origin_x'])
             row = nr - 1 - int(n - h['origin_y'])
             pix.append((col, row))
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
-                                 poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed)
+                                 poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed,
+                                 dom_mask=dom_mask)
             color = red if (round(e, 1), round(n, 1)) in viol_set else white
             for ox in range(-1, 2):
                 for oy in range(-1, 2):
@@ -121,6 +125,7 @@ def main():
 
     metrics = {
         'view': 'top-down, DOM surface, all OSM elements overlaid',
+        'dom_masked_cells': int(sum(dom_mask)),
         'elements': len(osm['features']),
         'vertices_total': total_verts,
         'vertices_on_structure': on_struct,

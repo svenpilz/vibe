@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadGrid, loadJson, makeSampler, makeLut } from './grid.js';
 import {
   ORIGIN, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
-  buildPolygonGeometry, buildLineGeometry,
+  buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt,
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
@@ -45,6 +45,7 @@ let deckMed = [];
 let assign = null;
 let terrainMesh = null;
 let osmGroup = new THREE.Group();
+let maskFn = null;
 
 const CLASS_COLORS = {
   bridge: [0.75, 0.75, 0.78],
@@ -147,7 +148,7 @@ function rebuildOsm() {
     try {
       const opts = {
         colorFor: colorFor(p),
-        areaMedian: (poly) => areaInsetDomMedian(samplers.dom, grids.dom, poly),
+        areaMedian: (poly) => areaInsetDomMedian(samplers.dom, grids.dom, poly, 2.0, maskFn),
       };
       const geos = isArea ? buildPolygonGeometry(f, assign, opts) : buildLineGeometry(f, assign, opts);
       if (!geos) continue;
@@ -213,10 +214,11 @@ function wireUi() {
 (async () => {
   try {
     wireUi();
-    const [dgm, dom, osmData, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dom, osmData, objData, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_friedenauer_bruecke'),
       loadGrid('data/dom_friedenauer_bruecke'),
       loadJson('data/osm_friedenauer_bruecke.geojson'),
+      loadJson('data/osm_objects_friedenauer_bruecke.geojson'),
       loadJson('data/raw/dom_height_lut.json'),
       loadJson('data/raw/dgm_height_lut.json'),
     ]);
@@ -224,9 +226,11 @@ function wireUi() {
     samplers = { dgm: makeSampler(dgm), dom: makeSampler(dom) };
     luts = { dom: makeLut(lutDom), dgm: makeLut(lutDgm) };
     osm = osmData;
+    const domMask = buildDomMask(objData, dom);
+    maskFn = (e, n) => maskAt(domMask, dom.header, e, n);
     bridgePolys = buildBridgePolys(osm);
-    deckMed = deckMedians(samplers.dom, dom, bridgePolys);
-    assign = makeHeightAssigner(samplers.dgm, samplers.dom, bridgePolys, deckMed);
+    deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
+    assign = makeHeightAssigner(samplers.dgm, samplers.dom, bridgePolys, deckMed, maskFn);
     refreshTerrain();
     rebuildOsm();
     renderer.setAnimationLoop(() => {

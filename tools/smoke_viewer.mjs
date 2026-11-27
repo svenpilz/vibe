@@ -16,6 +16,7 @@ const osm3d = await import(debugPath);
 const { wgs84ToUtm33 } = await import(join(repo, 'src/utm.js'));
 
 const osm = JSON.parse(readFileSync(join(repo, 'data/osm_friedenauer_bruecke.geojson'), 'utf8'));
+const objs = JSON.parse(readFileSync(join(repo, 'data/osm_objects_friedenauer_bruecke.geojson'), 'utf8'));
 const domH = JSON.parse(readFileSync(join(repo, 'data/dom_friedenauer_bruecke.json'), 'utf8'));
 const domVals = new Float32Array(readFileSync(join(repo, 'data/dom_friedenauer_bruecke.bin')).buffer);
 const dgmH = JSON.parse(readFileSync(join(repo, 'data/dgm_friedenauer_bruecke.json'), 'utf8'));
@@ -34,9 +35,12 @@ function makeSampler(header, values) {
 }
 
 const dgmS = makeSampler(dgmH, dgmVals), domS = makeSampler(domH, domVals);
+const domGrid = { header: domH, values: domVals };
+const domMask = osm3d.buildDomMask(objs, domGrid);
+const maskFn = (e, n) => osm3d.maskAt(domMask, domH, e, n);
 const bridgePolys = osm3d.buildBridgePolys(osm);
-const deckMed = osm3d.deckMedians(domS, { header: domH, values: domVals }, bridgePolys);
-const assign = osm3d.makeHeightAssigner(dgmS, domS, bridgePolys, deckMed);
+const deckMed = osm3d.deckMedians(domS, domGrid, bridgePolys, maskFn);
+const assign = osm3d.makeHeightAssigner(dgmS, domS, bridgePolys, deckMed, maskFn);
 const colorFor = () => [0.5, 0.5, 0.5];
 
 let nArea = 0, nLine = 0, nBridge = 0; const errors = []; const boxes = [];
@@ -46,7 +50,7 @@ for (const f of osm.features) {
   const isLine = 'highway' in p && f.geometry.type === 'LineString';
   if (!isArea && !isLine) continue;
   try {
-    const opts = { colorFor, areaMedian: (poly) => osm3d.areaInsetDomMedian(domS, { header: domH, values: domVals }, poly) };
+    const opts = { colorFor, areaMedian: (poly) => osm3d.areaInsetDomMedian(domS, domGrid, poly, 2.0, maskFn) };
     const geos = isArea ? osm3d.buildPolygonGeometry(f, assign, opts) : osm3d.buildLineGeometry(f, assign, opts);
     if (!geos) { errors.push(`null ${p.osm_id}`); continue; }
     for (const g of geos) {
@@ -67,6 +71,18 @@ const eastPt = osm3d.projectRing([[13.345, 52.467178]])[0];
 const fail0 = [];
 if (!(northPt[1] < -400)) fail0.push(`north must map to -z, got ${JSON.stringify(northPt)}`);
 if (!(eastPt[0] > 400)) fail0.push(`east must map to +x, got ${JSON.stringify(eastPt)}`);
+const maskedCells = domMask.reduce((a, b) => a + b, 0);
+if (maskedCells < 500) fail0.push(`DOM mask too small: ${maskedCells} cells (lamps/trees should mask many cells)`);
+const lamp = objs.features.find(f => {
+  if (f.properties.highway !== 'street_lamp') return false;
+  const [e, n] = wgs84ToUtm33(f.geometry.coordinates[1], f.geometry.coordinates[0]);
+  return e >= domH.origin_x && e < domH.origin_x + domH.ncols * domH.cellsize
+      && n >= domH.origin_y && n < domH.origin_y + domH.nrows * domH.cellsize;
+});
+if (lamp) {
+  const [e, n] = wgs84ToUtm33(lamp.geometry.coordinates[1], lamp.geometry.coordinates[0]);
+  if (!maskFn(e, n)) fail0.push('street lamp cell not masked');
+} else fail0.push('no in-window street lamp in objects');
 
 const bridge = boxes.filter(b => b.cls === 'bridge');
 const areaSpans = boxes.filter(b => b.area).map(b => b.span);

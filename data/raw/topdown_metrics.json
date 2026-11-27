@@ -1,8 +1,9 @@
 {
   "view": "top-down, DOM surface, all OSM elements overlaid",
+  "dom_masked_cells": 10703,
   "elements": 1967,
   "vertices_total": 17975,
-  "vertices_on_structure": 644,
+  "vertices_on_structure": 642,
   "visibility_tol_m": 1.0,
   "on_structure_vertices_buried_below_robust_dom": 12,
   "on_structure_buried_unclamped": 0,
@@ -80,7 +81,7 @@
       "e": 386938.1,
       "n": 5814277.9,
       "height": 56.27,
-      "dom_window_med": 61.3,
+      "dom_window_med": 60.35,
       "dom_raw": 63.39,
       "clamped_outlier": true,
       "deck_snapped": false
@@ -124,7 +125,7 @@
       "e": 386938.1,
       "n": 5814277.9,
       "height": 56.27,
-      "dom_window_med": 61.3,
+      "dom_window_med": 60.35,
       "dom_raw": 63.39,
       "clamped_outlier": true,
       "deck_snapped": false

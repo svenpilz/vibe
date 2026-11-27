@@ -37,6 +37,64 @@ def load_osm():
         return json.load(f)
 
 
+def load_objects():
+    with open(os.path.join(DATA, 'osm_objects_friedenauer_bruecke.geojson'), encoding='utf-8') as f:
+        return json.load(f)
+
+
+def object_radius(props):
+    if props.get('highway') == 'street_lamp':
+        return 2.0
+    if props.get('natural') == 'tree':
+        d = props.get('diameter') or props.get('width') or props.get('crown_diameter')
+        try:
+            return min(max(float(d) / 2.0, 2.0), 8.0)
+        except (TypeError, ValueError):
+            return 3.0
+    return 3.0
+
+
+def _mark_circle(mask, h, e, n, r):
+    nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+    col0 = max(0, int((e - r - h['origin_x']) / cs - 0.5))
+    col1 = min(nc - 1, int((e + r - h['origin_x']) / cs - 0.5) + 1)
+    row0 = max(0, int((n - r - h['origin_y']) / cs - 0.5))
+    row1 = min(nr - 1, int((n + r - h['origin_y']) / cs - 0.5) + 1)
+    for row in range(row0, row1 + 1):
+        nn = h['origin_y'] + (row + 0.5) * cs
+        for col in range(col0, col1 + 1):
+            ee = h['origin_x'] + (col + 0.5) * cs
+            if math.hypot(ee - e, nn - n) <= r:
+                mask[row * nc + col] = 1
+
+
+def build_dom_mask(dom_grid, objects):
+    h, vals = dom_grid
+    mask = bytearray(h['ncols'] * h['nrows'])
+    for f in objects['features']:
+        props = f['properties']
+        r = object_radius(props)
+        g = f['geometry']
+        if g['type'] == 'Point':
+            lon, lat = g['coordinates']
+            e, n = wgs84_to_utm33(lat, lon)
+            _mark_circle(mask, h, e, n, r)
+        else:
+            pts = [wgs84_to_utm33(lat, lon) for lon, lat in g['coordinates']]
+            for (e0, n0), (e1, n1) in zip(pts, pts[1:]):
+                steps = max(1, int(math.hypot(e1 - e0, n1 - n0)))
+                for s in range(steps + 1):
+                    _mark_circle(mask, h, e0 + (e1 - e0) * s / steps, n0 + (n1 - n0) * s / steps, r)
+    return mask
+
+
+def mask_at(mask, h, e, n):
+    cs = h['cellsize']
+    col = min(max(int((e - h['origin_x']) / cs - 0.5), 0), h['ncols'] - 1)
+    row = min(max(int((n - h['origin_y']) / cs - 0.5), 0), h['nrows'] - 1)
+    return mask[row * h['ncols'] + col] == 1
+
+
 def sample(grid, e, n):
     h, vals = grid
     nc, nr = h['ncols'], h['nrows']
@@ -157,8 +215,18 @@ def dist_to_bridge_outline(x, y, bridge_polys):
     return min(dist_to_poly_edges(x, y, poly) for poly in bridge_polys)
 
 
-def dom_window_median(dom_grid, e, n, r=2):
-    vals = [sample(dom_grid, e + de, n + dn) for dn in range(-r, r + 1) for de in range(-r, r + 1)]
+def dom_window_median(dom_grid, e, n, r=2, mask=None):
+    h = dom_grid[0]
+    all_vals = []
+    vals = []
+    for dn in range(-r, r + 1):
+        for de in range(-r, r + 1):
+            v = sample(dom_grid, e + de, n + dn)
+            all_vals.append(v)
+            if mask is None or not mask_at(mask, h, e + de, n + dn):
+                vals.append(v)
+    if len(vals) < 5:
+        vals = all_vals
     vals.sort()
     return vals[len(vals) // 2]
 
@@ -178,12 +246,13 @@ def on_structure(e, n, props, dgm, dom_gate, bridge_polys, kind='line'):
     return False
 
 
-def area_inset_dom_median(dom_grid, poly, inset_m=BRIDGE_BUFFER):
+def area_inset_dom_median(dom_grid, poly, inset_m=BRIDGE_BUFFER, mask=None):
     h, vals = dom_grid
     nc = h['ncols']
     cs = h['cellsize']
     col0, col1, row0, row1 = _cell_range(h, poly)
     inside = []
+    inside_all = []
     for row in range(row0, row1 + 1):
         n = h['origin_y'] + (row + 0.5) * cs
         for col in range(col0, col1 + 1):
@@ -191,7 +260,11 @@ def area_inset_dom_median(dom_grid, poly, inset_m=BRIDGE_BUFFER):
             if point_in_poly(e, n, poly) and dist_to_poly_edges(e, n, poly) >= inset_m:
                 v = vals[row * nc + col]
                 if v != h['nodata']:
-                    inside.append(v)
+                    inside_all.append(v)
+                    if mask is None or not mask_at(mask, h, e, n):
+                        inside.append(v)
+    if not inside:
+        inside = inside_all
     if not inside:
         return None
     inside.sort()
@@ -209,7 +282,7 @@ def _cell_range(h, poly):
     return col0, col1, row0, row1
 
 
-def deck_medians(dom_grid, bridge_polys, inset_m=BRIDGE_BUFFER):
+def deck_medians(dom_grid, bridge_polys, inset_m=BRIDGE_BUFFER, mask=None):
     h = dom_grid[0]
     nc = h['ncols']
     cs = h['cellsize']
@@ -217,6 +290,7 @@ def deck_medians(dom_grid, bridge_polys, inset_m=BRIDGE_BUFFER):
     for poly in bridge_polys:
         col0, col1, row0, row1 = _cell_range(h, poly)
         vals = []
+        vals_all = []
         for row in range(row0, row1 + 1):
             n = h['origin_y'] + (row + 0.5) * cs
             for col in range(col0, col1 + 1):
@@ -224,7 +298,11 @@ def deck_medians(dom_grid, bridge_polys, inset_m=BRIDGE_BUFFER):
                 if point_in_poly(e, n, poly) and dist_to_poly_edges(e, n, poly) >= inset_m:
                     v = dom_grid[1][row * nc + col]
                     if v != h['nodata']:
-                        vals.append(v)
+                        vals_all.append(v)
+                        if mask is None or not mask_at(mask, h, e, n):
+                            vals.append(v)
+        if not vals:
+            vals = vals_all
         if vals:
             vals.sort()
             medians.append(vals[len(vals) // 2])
@@ -262,7 +340,7 @@ def deck_at(e, n, bridge_polys, deck_med):
 
 
 def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER,
-                  poly=None, kind='line', area_dom_med=None):
+                  poly=None, kind='line', area_dom_med=None, dom_mask=None):
     se, sn = (e, n)
     if poly is not None:
         se, sn = inset_sample_point(e, n, poly)
@@ -275,7 +353,7 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
     if kind == 'line' and not bridge_tag:
         cls = props.get('highway') or props.get('area:highway')
         if cls in VEHICULAR and dist_to_bridge_outline(e, n, bridge_polys) <= RAMP_RADIUS:
-            dom_med = dom_window_median(dom_grid, se, sn)
+            dom_med = dom_window_median(dom_grid, se, sn, mask=dom_mask)
     dom_gate = dom_med if dom_med is not None else dgm - 1.0
     if not on_structure(e, n, props, dgm, dom_gate, bridge_polys, kind=kind):
         return {'height': dgm, 'dgm': dgm, 'dom': dom, 'on_bridge': False}
@@ -287,9 +365,9 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
     elif bridge_tag or l1:
         top = deck_at(e, n, bridge_polys, deck_med)
         if top is None:
-            top = dom_window_median(dom_grid, se, sn)
+            top = dom_window_median(dom_grid, se, sn, mask=dom_mask)
     else:
-        top = dom_window_median(dom_grid, se, sn)
+        top = dom_window_median(dom_grid, se, sn, mask=dom_mask)
     if med is not None:
         top = min(max(top, dgm), med + DECK_CLAMP)
     else:

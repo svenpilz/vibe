@@ -80,6 +80,7 @@ hover readout lets you compare DGM/DOM per point.
 | --- | --- |
 | `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 1967 features: 523 `area:highway` polygons, 2 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke”), 1442 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck |
 | `osm_friedenauer_bruecke.meta.json` | Extract metadata; bridge center in WGS84 and UTM33 (387056.77 E / 5814300.79 N) |
+| `osm_objects_friedenauer_bruecke.geojson` | 1359 OSM point/line objects that appear in the DOM: 411 `highway=street_lamp`, 947 `natural=tree`, 1 `natural=tree_row` — used to **mask DOM cells** (see below) |
 | `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
 | `raw/` | Unfiltered OSM bbox XML, filtered OSM XML, Atom feed snapshots (provenance) |
@@ -139,7 +140,12 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    containing bridge's **deck median** (median DOM over cell centers ≥ 2 m inside the
    bridge polygon; falls back to the local 5×5 m window median for very narrow
    bridges), ramp **lines** get the clamped **5×5 m window median** at the vertex —
-   a 25-cell median ignores isolated lamp/tree pixels. All heights are clamped to
+   a 25-cell median ignores isolated lamp/tree pixels. On top of the medians, DOM
+   cells covered by OSM **street lamps** (2 m radius) and **trees** (crown diameter
+   from `diameter`/`width` tags, else 3 m, capped at 8 m; `tree_row` lines masked
+   along the line) are **excluded entirely** from all DOM aggregations
+   (`buildDomMask` over `osm_objects_friedenauer_bruecke.geojson`, 10,703 cells
+   masked), so objects known to OSM can never lift a surface. All heights are clamped to
    `[DGM, maxDeckMedian + 3 m]`. The rendered mesh keeps the **original OSM
    vertices, unmodified and in order** (vertex→height 1:1). All other vertices get
    **DGM** (ground/cutting, incl. motorway areas passing *under* bridges, which

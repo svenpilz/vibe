@@ -190,6 +190,59 @@ class TestSampler(unittest.TestCase):
             self.assertTrue(a['on_bridge'])
             self.assertAlmostEqual(a['height'], amed, places=3)
 
+    def test_dom_mask_from_lamps_and_trees(self):
+        objects = hf.load_objects()
+        self.assertTrue(any(f['properties'].get('highway') == 'street_lamp' for f in objects['features']))
+        self.assertTrue(any(f['properties'].get('natural') == 'tree' for f in objects['features']))
+        mask = hf.build_dom_mask(self.dom, objects)
+        h = self.dom[0]
+        self.assertGreater(sum(mask), 500, 'mask should cover many cells')
+        def in_window(e, n):
+            return (h['origin_x'] <= e < h['origin_x'] + h['ncols'] * h['cellsize']
+                    and h['origin_y'] <= n < h['origin_y'] + h['nrows'] * h['cellsize'])
+        lamp = next(f for f in objects['features']
+                    if f['properties'].get('highway') == 'street_lamp'
+                    and in_window(*hf.wgs84_to_utm33(f['geometry']['coordinates'][1], f['geometry']['coordinates'][0])))
+        e, n = hf.wgs84_to_utm33(lamp['geometry']['coordinates'][1], lamp['geometry']['coordinates'][0])
+        self.assertTrue(hf.mask_at(mask, h, e, n), 'street lamp cell must be masked')
+
+    def test_mask_excludes_lamp_spike_from_window_median(self):
+        objects = hf.load_objects()
+        mask = hf.build_dom_mask(self.dom, objects)
+        h = self.dom[0]
+        found_spike = 0
+        found_checked = 0
+        for row in range(0, h['nrows'], 2):
+            for col in range(0, h['ncols'], 2):
+                e = h['origin_x'] + col + 0.5
+                n = h['origin_y'] + row + 0.5
+                if hf.dist_to_bridge_outline(e, n, self.bridges) > hf.RAMP_RADIUS:
+                    continue
+                if not hf.mask_at(mask, h, e, n):
+                    continue
+                dgm = hf.sample(self.dgm, e, n)
+                raw = hf.sample(self.dom, e, n)
+                all_vals = sorted(hf.sample(self.dom, e + de, n + dn)
+                                  for dn in range(-2, 3) for de in range(-2, 3))
+                unmasked = sorted(v for dn in range(-2, 3) for de in range(-2, 3)
+                                  if not hf.mask_at(mask, h, e + de, n + dn)
+                                  for v in [hf.sample(self.dom, e + de, n + dn)])
+                expected = unmasked[len(unmasked) // 2] if len(unmasked) >= 5 else all_vals[12]
+                wmed = hf.dom_window_median(self.dom, e, n, mask=mask)
+                self.assertAlmostEqual(wmed, expected, places=4,
+                                       msg='masked window median must equal median of unmasked cells')
+                found_checked += 1
+                if raw - dgm >= hf.STRUCT_DIFF and wmed - dgm < hf.STRUCT_DIFF:
+                    a = hf.assign_height(self.dgm, self.dom, e, n, {'highway': 'motorway'},
+                                         self.bridges, self.deck_med, dom_mask=mask)
+                    self.assertFalse(a['on_bridge'],
+                                     'masked lamp/tree spike must not trigger on-structure')
+                    found_spike += 1
+                    if found_spike >= 3 and found_checked >= 20:
+                        return
+        self.assertGreater(found_checked, 0, 'expected masked lamp/tree cells near the bridge')
+        self.assertGreater(found_spike, 0, 'expected masked spikes that would trigger without mask')
+
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
             m = json.load(f)

@@ -26,6 +26,12 @@
     "features": 1967,
     "ways": 1966,
     "relations": 1,
-    "nodes": 10820
+    "nodes": 10820,
+    "object_features": 1359
+  },
+  "objects_filter": {
+    "highway=street_lamp": true,
+    "natural=tree": true,
+    "natural=tree_row": true
   }
 }
