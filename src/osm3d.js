@@ -148,6 +148,7 @@ export function lineWidth(props) {
 export const AREA_OFFSET = 0.3;
 export const LINE_OFFSET = 0.5;
 export const POLY_SAMPLE_MARGIN = 2.0;
+export const WALL_DROP = 2.0;
 
 export function polygonCentroid(poly) {
   let sx = 0, sy = 0;
@@ -211,8 +212,8 @@ export function buildPolygonGeometry(feature, assign, opts) {
       const aj = heights[j];
       const h0 = ai.height + offset;
       const h1 = aj.height + offset;
-      const g0 = ai.dgm;
-      const g1 = aj.dgm;
+      const g0 = Math.max(ai.dgm, h0 - WALL_DROP);
+      const g1 = Math.max(aj.dgm, h1 - WALL_DROP);
       wallPos.push(xi, h0, zi, xj, h1, zj, xj, g1, zj, xi, g0, zi);
       const ci = opts.colorFor(ai);
       const cj = opts.colorFor(aj);

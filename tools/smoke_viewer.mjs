@@ -52,6 +52,7 @@ for (const f of osm.features) {
       g.computeBoundingBox();
       const bb = g.boundingBox;
       boxes.push({ id: p.osm_id, cls: p['man_made'] || p['area:highway'] || p.highway, area: isArea,
+                   wall: p['man_made'] === 'bridge' && geos.length > 1 && g === geos[1],
                    span: +(Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z)).toFixed(1),
                    minY: +bb.min.y.toFixed(2), maxY: +bb.max.y.toFixed(2) });
     }
@@ -69,6 +70,22 @@ if (nLine !== 1442) fail.push(`lines ${nLine} != 1442`);
 if (nBridge !== 2) fail.push(`bridge features ${nBridge} != 2`);
 const deckTops = bridge.filter(b => b.maxY > 50);
 if (bridge.length !== 4 || deckTops.length !== 2) fail.push(`bridge meshes wrong: ${JSON.stringify(bridge)}`);
+const walls = bridge.filter(b => b.wall);
+if (walls.length !== 2) fail.push(`expected 2 bridge wall meshes, got ${walls.length}`);
+for (const w of walls) {
+  const f = osm.features.find(x => x.properties.osm_id === w.id);
+  const ring = osm3d.projectRing(f.geometry.coordinates[0]);
+  let floor = Infinity;
+  for (let row = 0; row < domH.nrows; row++) {
+    for (let col = 0; col < domH.ncols; col++) {
+      const e = domH.origin_x + col + 0.5, n = domH.origin_y + row + 0.5;
+      if (osm3d.pointInPoly(e - osm3d.ORIGIN[0], n - osm3d.ORIGIN[1], ring)) {
+        floor = Math.min(floor, dgmS(e, n));
+      }
+    }
+  }
+  if (floor !== Infinity && w.minY < floor + 2.5) fail.push(`bridge wall reaches the ground under the deck (wall minY ${w.minY} vs cutting floor ${floor.toFixed(1)}) -> blocks motorway`);
+} 
 if (Math.max(...areaSpans) < 50) fail.push(`area polygons not projected (max span ${Math.max(...areaSpans)} m)`);
 const motorwayAreas = boxes.filter(b => b.area && b.cls === 'motorway');
 if (!motorwayAreas.length) fail.push('no motorway area polygons');
