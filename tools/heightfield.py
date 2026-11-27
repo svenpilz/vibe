@@ -54,11 +54,23 @@ def load_learned_mask():
     return header, bytearray(struct.unpack(f'<{n}B', raw))
 
 
+def load_tophat_mask():
+    """Multi-scale morphological top-hat object mask (tools/learn_tophat_mask.py)."""
+    with open(os.path.join(DATA, 'dom_tophat_mask.json'), encoding='utf-8') as f:
+        header = json.load(f)
+    with open(os.path.join(DATA, 'dom_tophat_mask.bin'), 'rb') as f:
+        raw = f.read()
+    n = header['ncols'] * header['nrows']
+    assert len(raw) == n
+    return header, bytearray(struct.unpack(f'<{n}B', raw))
+
+
 def combined_dom_mask(dom_grid, objects):
-    """Geometric lamp/tree mask OR learned object mask."""
+    """Geometric lamp/tree mask OR learned object mask OR top-hat object mask."""
     geom = build_dom_mask(dom_grid, objects)
-    header, learned = load_learned_mask()
-    return bytearray(a | b for a, b in zip(geom, learned))
+    _, learned = load_learned_mask()
+    _, tophat = load_tophat_mask()
+    return bytearray(a | b | c for a, b, c in zip(geom, learned, tophat))
 
 
 def object_radius(props):

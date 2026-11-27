@@ -1,0 +1,132 @@
+"""State-of-the-art raster object detection on the DOM: multi-scale
+morphological top-hat (opening) on the DOM grid.
+
+For each structuring-element scale s (square windows of increasing size),
+opening_s(DOM) estimates the bare-earth/large-structure surface; the residual
+DOM - opening_s(DOM) is large exactly where an object narrower than the window
+sits on top (lamps, masts, small tree crowns, cars) and ~0 on wide flat
+surfaces (roads, bridge decks, embankments, big roofs). The object mask is the
+union over scales of (residual >= threshold). This is the classical
+morphological top-hat / differential morphological profile approach
+(cf. Geiss et al. 2015, IEEE TGRS, on top-hat by reconstruction for nDSM;
+Pingel et al. SMRF for progressive window growth).
+
+Outputs data/dom_tophat_mask.bin (+ .json metrics). Requires numpy only.
+"""
+import json
+import os
+import struct
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import heightfield as hf
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(REPO, 'data')
+
+SCALES = [2, 3, 4]        # window half-widths in m (diameters 5, 7, 9 m; must stay
+                          # below the bridge-deck width so decks survive)
+THRESH = 2.0              # residual height in m that counts as an object
+DIFF_MIN = 1.0            # only consider elevated cells (DOM - DGM)
+
+
+def opening_by_reconstruction(a, w):
+    """Gray-scale opening by reconstruction: erode with a (2w+1) square SE, then
+    geodesic dilation of the eroded marker under the original surface as mask.
+    Unlike plain opening this preserves edges of wide flat structures (roads,
+    decks), so only objects narrower than the SE show a top-hat residual
+    (cf. Geiss et al. 2015, IEEE TGRS)."""
+    from skimage.morphology import reconstruction, square
+    from scipy.ndimage import grey_erosion
+    se = square(2 * w + 1)
+    eroded = grey_erosion(a, footprint=se, mode='nearest')
+    return reconstruction(eroded, a, method='dilation')
+
+
+def main():
+    h, dom = hf.load_grid('dom_friedenauer_bruecke')
+    _, dgm = hf.load_grid('dgm_friedenauer_bruecke')
+    dom_a = np.array(dom, dtype=np.float64).reshape(h['nrows'], h['ncols'])
+    dgm_a = np.array(dgm, dtype=np.float64).reshape(h['nrows'], h['ncols'])
+    nodata = h['nodata']
+    valid = (dom_a != nodata) & (dgm_a != nodata)
+    diff = dom_a - dgm_a
+
+    residual = np.zeros_like(dom_a)
+    for w in SCALES:
+        op = opening_by_reconstruction(dom_a, w)
+        res = dom_a - op
+        residual = np.maximum(residual, res)
+    mask = (residual >= THRESH) & (diff >= DIFF_MIN) & valid
+
+    # never mask road surfaces (bridge decks, area:highway incl. narrow
+    # footways/ramps): on-road objects are covered by the geometric and learned
+    # masks; the top-hat mask targets objects off the road network
+    osm = hf.dedupe_areas(hf.load_osm())
+    cs = h['cellsize']
+    road_polys = hf.bridge_polygons(osm)
+    for f in osm['features']:
+        if 'area:highway' in f['properties']:
+            road_polys.extend(hf.project_ring(r) for r in hf.geojson_rings(f))
+    for poly in road_polys:
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                         min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                             min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if hf.point_in_poly(e, n, poly):
+                    mask[row, col] = False
+
+    # metrics: how well does the top-hat mask cover mapped lamps/trees vs roads?
+    objects = hf.load_objects()
+    geom = hf.build_dom_mask((h, dom), objects)
+    road = bytearray(h['ncols'] * h['nrows'])
+    for f in osm['features']:
+        p = f['properties']
+        if p.get('man_made') == 'bridge' or 'area:highway' in p:
+            for ring in hf.geojson_rings(f):
+                poly = hf.project_ring(ring)
+                xs = [q[0] for q in poly]
+                ys = [q[1] for q in poly]
+                for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                                 min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+                    n = h['origin_y'] + (row + 0.5) * cs
+                    for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                                     min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                        e = h['origin_x'] + (col + 0.5) * cs
+                        if hf.point_in_poly(e, n, poly):
+                            road[row * h['ncols'] + col] = 1
+    elevated = (diff >= DIFF_MIN) & valid
+    lamp_tree_elev = elevated & (np.array(geom, dtype=bool).reshape(h['nrows'], h['ncols']))
+    road_elev = elevated & (np.array(road, dtype=bool).reshape(h['nrows'], h['ncols']))
+    m = mask
+    print(f'elevated cells: {int(elevated.sum())}, tophat-masked: {int(m.sum())}')
+    print(f'  of elevated lamp/tree cells: {int((m & lamp_tree_elev).sum())}/{int(lamp_tree_elev.sum())} covered')
+    print(f'  of elevated road cells masked (should be ~0): {int((m & road_elev).sum())}/{int(road_elev.sum())}')
+
+    with open(os.path.join(DATA, 'dom_tophat_mask.bin'), 'wb') as f:
+        f.write(m.astype(np.uint8).tobytes())
+    meta = {
+        'method': 'multi-scale morphological top-hat by opening-by-reconstruction on DOM (skimage/scipy)',
+        'scales_halfwidth_m': SCALES,
+        'threshold_m': THRESH,
+        'diff_min_m': DIFF_MIN,
+        'masked_cells': int(m.sum()),
+        'elevated_cells': int(elevated.sum()),
+        'lamp_tree_covered': [int((m & lamp_tree_elev).sum()), int(lamp_tree_elev.sum())],
+        'road_cells_masked': [int((m & road_elev).sum()), int(road_elev.sum())],
+        'note': '1 = detected object bump (narrower than the structuring element); bridge interiors cleared.',
+    }
+    meta.update({k: h[k] for k in ('ncols', 'nrows', 'cellsize', 'origin_x', 'origin_y', 'nodata')})
+    with open(os.path.join(DATA, 'dom_tophat_mask.json'), 'w', encoding='utf-8') as f:
+        json.dump(meta, f, indent=2)
+    print('wrote data/dom_tophat_mask.bin + .json')
+
+
+if __name__ == '__main__':
+    main()

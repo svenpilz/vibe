@@ -1,0 +1,27 @@
+{
+  "method": "multi-scale morphological top-hat by opening-by-reconstruction on DOM (skimage/scipy)",
+  "scales_halfwidth_m": [
+    2,
+    3,
+    4
+  ],
+  "threshold_m": 2.0,
+  "diff_min_m": 1.0,
+  "masked_cells": 39322,
+  "elevated_cells": 226420,
+  "lamp_tree_covered": [
+    3070,
+    8074
+  ],
+  "road_cells_masked": [
+    0,
+    26295
+  ],
+  "note": "1 = detected object bump (narrower than the structuring element); bridge interiors cleared.",
+  "ncols": 600,
+  "nrows": 600,
+  "cellsize": 1.0,
+  "origin_x": 386757,
+  "origin_y": 5814001,
+  "nodata": -9999.0
+}

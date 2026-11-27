@@ -408,6 +408,24 @@ class TestSampler(unittest.TestCase):
         self.assertGreater(offroad_masked / offroad, 0.5,
                            'most elevated off-road cells (vegetation/buildings) should be learned-masked')
 
+    def test_tophat_mask_artifact(self):
+        header, tophat = hf.load_tophat_mask()
+        self.assertEqual(header['ncols'] * header['nrows'], len(tophat))
+        self.assertGreater(sum(tophat), 10000, 'top-hat mask should catch many off-road objects')
+        with open(os.path.join(RAW, '..', 'dom_tophat_mask.json'), encoding='utf-8') as f:
+            meta = json.load(f)
+        self.assertEqual(meta['road_cells_masked'][0], 0, 'top-hat must not mask road surfaces')
+        # trees must stay masked: combined mask covers a mapped tree cell
+        combined = hf.combined_dom_mask(self.dom, hf.load_objects())
+        h = self.dom[0]
+        objects = hf.load_objects()
+        tree = next(f for f in objects['features']
+                    if f['properties'].get('natural') == 'tree'
+                    and h['origin_x'] <= hf.wgs84_to_utm33(f['geometry']['coordinates'][1], f['geometry']['coordinates'][0])[0] < h['origin_x'] + h['ncols'] * h['cellsize']
+                    and h['origin_y'] <= hf.wgs84_to_utm33(f['geometry']['coordinates'][1], f['geometry']['coordinates'][0])[1] < h['origin_y'] + h['nrows'] * h['cellsize'])
+        e, n = hf.wgs84_to_utm33(tree['geometry']['coordinates'][1], tree['geometry']['coordinates'][0])
+        self.assertTrue(hf.mask_at(combined, h, e, n), 'tree cell must be masked (trees must not come back)')
+
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
             m = json.load(f)

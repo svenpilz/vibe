@@ -49,6 +49,7 @@ let maskFn = null;
 let renderFeatures = null;
 let geomMaskGrid = null;
 let learnedMaskGrid = null;
+let tophatMaskGrid = null;
 
 const CLASS_COLORS = {
   bridge: [0.75, 0.75, 0.78],
@@ -127,6 +128,9 @@ function buildTerrain(name) {
       if (name === 'domf' && maskFn && maskFn(e, n)) {
         c = [0, 0, 0];
       }
+      if (name === 'domth' && tophatMaskGrid && maskAt(tophatMaskGrid.values, tophatMaskGrid.header, e, n)) {
+        c = [0, 0, 0];
+      }
       colors[i * 3] = c[0];
       colors[i * 3 + 1] = c[1];
       colors[i * 3 + 2] = c[2];
@@ -203,6 +207,7 @@ function rebuildOsm() {
   scene.add(osmGroup);
   const terrainLabel = state.terrain === 'none' ? 'off'
     : state.terrain === 'domf' ? `DOM filtered (height colors ${state.heightColors ? 'on' : 'off'})`
+    : state.terrain === 'domth' ? `DOM top-hat (height colors ${state.heightColors ? 'on' : 'off'})`
     : `${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'})`;
   statusEl.textContent = `terrain ${terrainLabel} | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines}${nErrors ? ` | build errors ${nErrors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
 }
@@ -252,12 +257,13 @@ function wireUi() {
 (async () => {
   try {
     wireUi();
-    const [dgm, dom, osmData, objData, learnedMask, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dom, osmData, objData, learnedMask, tophatMask, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_friedenauer_bruecke'),
       loadGrid('data/dom_friedenauer_bruecke'),
       loadJson('data/osm_friedenauer_bruecke.geojson'),
       loadJson('data/osm_objects_friedenauer_bruecke.geojson'),
       loadU8('data/dom_object_mask'),
+      loadU8('data/dom_tophat_mask'),
       loadJson('data/raw/dom_height_lut.json'),
       loadJson('data/raw/dgm_height_lut.json'),
     ]);
@@ -269,7 +275,19 @@ function wireUi() {
     const domMask = buildDomMask(objData, dom);
     geomMaskGrid = { header: dom.header, values: domMask };
     learnedMaskGrid = learnedMask;
-    maskFn = (e, n) => maskAt(domMask, dom.header, e, n) || maskAt(learnedMask.values, learnedMask.header, e, n);
+    tophatMaskGrid = tophatMask;
+    maskFn = (e, n) => maskAt(domMask, dom.header, e, n)
+      || maskAt(learnedMask.values, learnedMask.header, e, n)
+      || maskAt(tophatMask.values, tophatMask.header, e, n);
+    const domthValues = new Float32Array(dom.values.length);
+    for (let i = 0; i < dom.values.length; i++) {
+      const e = dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize;
+      const n = dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize;
+      domthValues[i] = maskAt(tophatMask.values, tophatMask.header, e, n) ? dgm.values[i] : dom.values[i];
+    }
+    grids.domth = { header: dom.header, values: domthValues };
+    samplers.domth = makeSampler(grids.domth);
+    luts.domth = luts.dom;
     const domfValues = new Float32Array(dom.values.length);
     for (let i = 0; i < dom.values.length; i++) {
       const e = dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize;

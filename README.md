@@ -162,7 +162,16 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    YOLO11-seg on height-above-ground rasters — closest fit for 1 m DOM rasters),
    plus DeepDEM (DSM→DTM), OpenPointClass / IGN FRACTAL-Myria3D (point clouds).
    Our small tabular classifier was preferred: labels come from our own OSM
-   extract, it runs offline, and ships as a plain bitmap. All heights are clamped to
+   extract, it runs offline, and ships as a plain bitmap. Additionally the
+   **state-of-the-art raster method** is implemented in
+   `tools/learn_tophat_mask.py` (numpy+scipy+skimage): a multi-scale
+   **morphological top-hat by opening-by-reconstruction** on the DOM
+   (SE half-widths 2/3/4 m; residual ≥ 2 m ⇒ object) — small bumps (lamps,
+   masts, tree crowns, cars) are flagged, wide flat surfaces (roads, decks,
+   embankments) survive; road polygons are cleared. Ships as
+   `data/dom_tophat_mask.bin` (39k cells, 0 road cells masked) and is OR-ed
+   with the other two masks. The terrain radio has a **DOM top-hat** view
+   (filtered field, detected cells black). All heights are clamped to
    `[DGM, maxDeckMedian + 3 m]`. The rendered mesh keeps the **original OSM
    vertices, unmodified and in order** (vertex→height 1:1). All other vertices get
    **DGM** (ground/cutting, incl. motorway areas passing *under* bridges, which
@@ -196,9 +205,9 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
    defaults: left-drag orbits/rotates around the target, right-drag pans,
    mouse wheel zooms (dolly); middle-drag pans as well. Terrain radio: off /
-   DGM / DOM / **DOM filtered** — the filtered view shows the DOM with all
-   masked (lamp/tree + learned object) cells replaced by the DGM, i.e. the
-   filtered elevation field. OSM surfaces use an
+   DGM / DOM / **DOM filtered** (all masked cells black) / **DOM top-hat**
+   (SOTA morphological filter; detected cells black) — both show the filtered
+   elevation field. OSM surfaces use an
    **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
    fake "shadow") with a procedural **asphalt texture** (world-anchored UVs,
    4 m repeat, high-contrast noise, multiplied with the per-class vertex
