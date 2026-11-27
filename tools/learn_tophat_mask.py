@@ -32,7 +32,10 @@ ITERATIONS = 3            # peel repeatedly on the filtered field
                           # pass peels another layer of a big tree crown
 THRESH = 2.0              # residual height in m that counts as an object
 DIFF_MIN = 1.0            # only consider elevated cells (DOM - DGM)
-LINE_BUFFER = 7.0         # clear this many m around highway lines (ramp ribbons)
+LINE_BUFFER = 7.0         # clear this many m around ramp lines (narrow ramp ribbons)
+EDGE_BAND = 3.0           # inside elevated non-bridge road areas, only this band
+                          # around the polygon edge is protected (feature edges);
+                          # interior object bumps are still detected
 
 
 def opening_by_reconstruction(a, w):
@@ -79,29 +82,79 @@ def main():
         print(f'  pass {it + 1}: newly masked {int(new_mask.sum())}, total {int(mask.sum())}')
     mask &= (diff >= DIFF_MIN)
 
-    # never mask road surfaces (bridge decks, area:highway polygons, and a
-    # buffer around highway lines so narrow ramp ribbons survive): on-road
-    # objects are covered by the geometric and learned masks
+    # protect kept surfaces from filtering: bridge decks, elevated road areas
+    # (ramps - their feature edges must survive), layer=1 areas, buildings, and
+    # a buffer around ramp lines so narrow ramp ribbons survive. Ground-level
+    # roads (residential etc.) are NOT cleared: objects on them (trees, cars,
+    # lamps) must be caught so the filtered DOM reproduces the DGM there.
     osm = hf.dedupe_areas(hf.load_osm())
     cs = h['cellsize']
-    road_polys = hf.bridge_polygons(osm)
+    objects = hf.load_objects()
+    geom = hf.build_dom_mask((h, dom), objects)
+    geom_a = np.array(geom, dtype=bool).reshape(h['nrows'], h['ncols'])
+    bridges = hf.bridge_polygons(osm)
+
+    def area_diff_median(poly):
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        vals = []
+        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                         min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                             min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if hf.point_in_poly(e, n, poly) and hf.dist_to_poly_edges(e, n, poly) >= 2.0 \
+                        and not geom_a[row, col]:
+                    vals.append(float(diff[row, col]))
+        if not vals:
+            return None
+        vals.sort()
+        return vals[len(vals) // 2]
+
+    protected_polys = list(bridges)
+    full_clear_ids = {id(p) for p in bridges}  # bridges + layer=1 areas cleared fully
+    ramp_line_pts = []
     for f in osm['features']:
-        if 'area:highway' in f['properties']:
-            road_polys.extend(hf.project_ring(r) for r in hf.geojson_rings(f))
-    line_pts = []
-    for f in osm['features']:
-        if f['properties'].get('highway') and f['geometry']['type'] == 'LineString':
-            line_pts.extend(hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates'])
+        p = f['properties']
+        if 'area:highway' in p:
+            for ring in hf.geojson_rings(f):
+                poly = hf.project_ring(ring)
+                med = area_diff_median(poly)
+                if str(p.get('layer')) == '1' or (med is not None and med >= 1.5):
+                    protected_polys.append(poly)
+                    if str(p.get('layer')) == '1':
+                        full_clear_ids.add(id(poly))
+        elif p.get('highway') and f['geometry']['type'] == 'LineString':
+            pts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+            if hf.line_is_ramp(pts, p, (h, dgm), (h, dom), bridges, dom_mask=geom):
+                ramp_line_pts.append(pts)
     nr, nc = mask.shape
-    for e, n in line_pts:
-        col = int((e - h['origin_x']) / cs - 0.5)
-        row = int((n - h['origin_y']) / cs - 0.5)
-        for dr in range(-int(LINE_BUFFER) - 1, int(LINE_BUFFER) + 2):
-            for dc in range(-int(LINE_BUFFER) - 1, int(LINE_BUFFER) + 2):
-                rr, cc = row + dr, col + dc
-                if 0 <= rr < nr and 0 <= cc < nc and math.hypot(dr, dc) <= LINE_BUFFER:
-                    mask[rr, cc] = False
-    for poly in road_polys:
+    for pts in ramp_line_pts:
+        for e, n in pts:
+            col = int((e - h['origin_x']) / cs - 0.5)
+            row = int((n - h['origin_y']) / cs - 0.5)
+            for dr in range(-int(LINE_BUFFER) - 1, int(LINE_BUFFER) + 2):
+                for dc in range(-int(LINE_BUFFER) - 1, int(LINE_BUFFER) + 2):
+                    rr, cc = row + dr, col + dc
+                    if 0 <= rr < nr and 0 <= cc < nc and math.hypot(dr, dc) <= LINE_BUFFER:
+                        mask[rr, cc] = False
+    for poly in protected_polys:
+        is_bridge = id(poly) in full_clear_ids
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                         min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                             min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if hf.point_in_poly(e, n, poly):
+                    # bridges are cleared fully (deck snap); elevated road areas
+                    # only within the edge band, so interior objects are caught
+                    if is_bridge or hf.dist_to_poly_edges(e, n, poly) <= EDGE_BAND:
+                        mask[row, col] = False
+    for poly in hf.building_polys():  # buildings are kept, never masked
         xs = [q[0] for q in poly]
         ys = [q[1] for q in poly]
         for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
@@ -114,9 +167,23 @@ def main():
                     mask[row, col] = False
 
     # metrics: how well does the top-hat mask cover mapped lamps/trees vs roads?
-    objects = hf.load_objects()
-    geom = hf.build_dom_mask((h, dom), objects)
     road = bytearray(h['ncols'] * h['nrows'])
+    road_edge = bytearray(h['ncols'] * h['nrows'])
+    for poly in protected_polys:
+        is_bridge = id(poly) in full_clear_ids
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                         min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                             min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if hf.point_in_poly(e, n, poly):
+                    road[row * h['ncols'] + col] = 1
+                    if not is_bridge and hf.dist_to_poly_edges(e, n, poly) <= EDGE_BAND:
+                        road_edge[row * h['ncols'] + col] = 1
+    all_road = bytearray(h['ncols'] * h['nrows'])
     for f in osm['features']:
         p = f['properties']
         if p.get('man_made') == 'bridge' or 'area:highway' in p:
@@ -131,14 +198,21 @@ def main():
                                      min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
                         e = h['origin_x'] + (col + 0.5) * cs
                         if hf.point_in_poly(e, n, poly):
-                            road[row * h['ncols'] + col] = 1
+                            all_road[row * h['ncols'] + col] = 1
     elevated = (diff >= DIFF_MIN) & valid
-    lamp_tree_elev = elevated & (np.array(geom, dtype=bool).reshape(h['nrows'], h['ncols']))
-    road_elev = elevated & (np.array(road, dtype=bool).reshape(h['nrows'], h['ncols']))
+    lamp_tree_elev = elevated & geom_a
+    road_a = np.array(road, dtype=bool).reshape(h['nrows'], h['ncols'])
+    road_edge_a = np.array(road_edge, dtype=bool).reshape(h['nrows'], h['ncols'])
+    road_elev = elevated & road_a
+    edge_elev = elevated & road_edge_a
+    interior_elev = road_elev & ~road_edge_a
+    ground_road_obj = (np.array(all_road, dtype=bool).reshape(h['nrows'], h['ncols'])) & ~road_a & elevated & ~geom_a
     m = mask
     print(f'elevated cells: {int(elevated.sum())}, tophat-masked: {int(m.sum())}')
     print(f'  of elevated lamp/tree cells: {int((m & lamp_tree_elev).sum())}/{int(lamp_tree_elev.sum())} covered')
-    print(f'  of elevated road cells masked (should be ~0): {int((m & road_elev).sum())}/{int(road_elev.sum())}')
+    print(f'  of elevated protected-road EDGE cells masked (must be 0): {int((m & edge_elev).sum())}/{int(edge_elev.sum())}')
+    print(f'  of elevated protected-road INTERIOR cells masked (objects on ramps, desired): {int((m & interior_elev).sum())}/{int(interior_elev.sum())}')
+    print(f'  elevated ground-road cells masked as objects (desired): {int((m & ground_road_obj).sum())}/{int(ground_road_obj.sum())}')
 
     with open(os.path.join(DATA, 'dom_tophat_mask.bin'), 'wb') as f:
         f.write(m.astype(np.uint8).tobytes())
@@ -150,8 +224,10 @@ def main():
         'masked_cells': int(m.sum()),
         'elevated_cells': int(elevated.sum()),
         'lamp_tree_covered': [int((m & lamp_tree_elev).sum()), int(lamp_tree_elev.sum())],
-        'road_cells_masked': [int((m & road_elev).sum()), int(road_elev.sum())],
-        'note': '1 = detected object bump (narrower than the structuring element); bridge interiors cleared.',
+        'protected_road_edge_cells_masked': [int((m & edge_elev).sum()), int(edge_elev.sum())],
+        'protected_road_interior_cells_masked': [int((m & interior_elev).sum()), int(interior_elev.sum())],
+        'ground_road_object_cells_masked': [int((m & ground_road_obj).sum()), int(ground_road_obj.sum())],
+        'note': '1 = detected object bump (narrower than the structuring element); bridges, elevated/layer=1 road areas, ramp-line buffers and buildings cleared; ground-level roads stay filterable.',
     }
     meta.update({k: h[k] for k in ('ncols', 'nrows', 'cellsize', 'origin_x', 'origin_y', 'nodata')})
     with open(os.path.join(DATA, 'dom_tophat_mask.json'), 'w', encoding='utf-8') as f:

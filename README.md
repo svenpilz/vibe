@@ -153,10 +153,17 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    **learned object mask** (`tools/learn_dom_mask.py`, needs numpy+sklearn):
    a random forest over 7×7 m DOM-window features (DOM−DGM, Laplacian, window
    std/range, radial height correlation, structure-tensor anisotropy, max
-   gradient) trained on OSM-derived labels — lamp/tree cells = "object bump",
-   bridge-deck + `layer=1` cells = "road surface" — CV AUC **0.9995**; it
-   predicts an object mask for all elevated cells (`data/dom_object_mask.bin`,
-   183k cells; bridge-deck cells cleared). The viewer ORs both masks. Open
+   gradient) trained on OSM-derived labels — lamp/tree cells = "object bump";
+   road polygons (`area:highway`, bridges) **and building footprints** = "kept
+   surface" (buildings are flat-topped plateaus with sharp feature edges, like
+   embankments — they teach the classifier what kept structures look like; a
+   mapped lamp/tree standing on a road still wins the "object" label). CV AUC
+   **0.9575**. It predicts an object mask for all elevated cells
+   (`data/dom_object_mask.bin`, 87k cells). **Protected surfaces are never
+   masked** (`protected_surface_mask` in `tools/heightfield.py`): bridge decks,
+   `layer=1` areas, elevated road areas (median masked DOM−DGM ≥ 1.5 m —
+   ramps/embankments) and buildings — there the DOM is the annotation we keep.
+   The viewer ORs all three masks. Open
    pretrained alternatives researched: nDSM raster segmentation models exist
    (e.g. Hugging Face `mvdelibas/ndsm-building-vegetation-seg-yolo11s`,
    YOLO11-seg on height-above-ground rasters — closest fit for 1 m DOM rasters),
@@ -166,12 +173,27 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    **state-of-the-art raster method** is implemented in
    `tools/learn_tophat_mask.py` (numpy+scipy+skimage): a multi-scale
    **morphological top-hat by opening-by-reconstruction** on the DOM
-   (SE half-widths 2/3/4 m; residual ≥ 2 m ⇒ object) — small bumps (lamps,
-   masts, tree crowns, cars) are flagged, wide flat surfaces (roads, decks,
-   embankments) survive; road polygons are cleared. Ships as
-   `data/dom_tophat_mask.bin` (39k cells, 0 road cells masked) and is OR-ed
-   with the other two masks. The terrain radio has a **DOM top-hat** view
-   (filtered field, detected cells black). All heights are clamped to
+   (SE half-widths 2/4/6/8/10/12 m, 3 peeling passes; residual ≥ 2 m ⇒
+   object) — small bumps (lamps, masts, tree crowns, cars) are flagged, wide
+   flat surfaces (roads, decks, embankments) survive. Clearing afterwards:
+   bridges/`layer=1`/buildings fully, elevated road areas only in a 3 m **edge
+   band** (feature edges, e.g. way/1281760557, must survive — 0/7,599 edge cells
+   masked), 7 m buffers only around **ramp** lines, so narrow ramp ribbons stay
+   protected while objects on ground-level roads are caught (4,892/9,030
+   ground-road object cells; 488/6,771 interior object cells on elevated areas).
+   Ships as `data/dom_tophat_mask.bin` (100k cells) and is OR-ed with the other
+   two masks. The terrain radio has a **DOM top-hat** view (filtered field,
+   detected cells black).
+   **Goal & stress test.** The filtered DOM should look like *DGM + buildings +
+   ramps/embankments/bridges* — i.e. DOM minus trees/lamps/masts (and cars), so
+   in residential areas it looks as if you just added buildings. Verified on
+   **residential roads** (`tools/verify_residential.py` →
+   `data/raw/residential_metrics.json`, guarded by `test_residential_filter_stress`
+   in the test suite): on ground-level residential cells (20,361 road cells minus
+   annotated surfaces/buildings = 15,199 benchmark cells) the unmasked DOM matches
+   the DGM with median 0.02 m, p95 0.96 m; after filtering, |DOM−DGM| p95 = 0.80 m.
+   **Buildings are kept**: 0.03 % of 70,624 building cells masked, unmasked building
+   cells sit at median 18.4 m DOM−DGM (97.9 % > 3 m). All heights are clamped to
    `[DGM, maxDeckMedian + 3 m]`. The rendered mesh keeps the **original OSM
    vertices, unmodified and in order** (vertex→height 1:1). All other vertices get
    **DGM** (ground/cutting, incl. motorway areas passing *under* bridges, which

@@ -1,6 +1,6 @@
 {
   "model": "rf",
-  "cv_auc": 0.9803,
+  "cv_auc": 0.9575,
   "threshold": 0.5,
   "window_radius_m": 3,
   "diff_min_m": 1.0,
@@ -13,25 +13,25 @@
     "max_gradient",
     "window_range"
   ],
-  "train_cells": 91954,
+  "train_cells": 99411,
   "confusion": {
-    "tp": 66875,
-    "tn": 18400,
-    "fp": 131,
-    "fn": 6548,
-    "accuracy": 0.9274
+    "tp": 11221,
+    "tn": 81542,
+    "fp": 5102,
+    "fn": 1546,
+    "accuracy": 0.9331
   },
-  "masked_cells": 125142,
+  "masked_cells": 87289,
   "elevated_cells": 221635,
   "note": "1 = predicted object bump (lamp/tree-like); 0 = road/ground-like. OR with the geometric lamp/tree mask; bridge-deck cells cleared.",
   "feature_importances": [
-    0.600761,
-    0.043768,
-    0.06285,
-    0.07327,
-    0.054298,
-    0.094417,
-    0.070637
+    0.235605,
+    0.079433,
+    0.138373,
+    0.051775,
+    0.259552,
+    0.089454,
+    0.145808
   ],
   "ncols": 600,
   "nrows": 600,

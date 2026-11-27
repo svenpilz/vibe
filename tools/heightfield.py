@@ -54,6 +54,26 @@ def load_learned_mask():
     return header, bytearray(struct.unpack(f'<{n}B', raw))
 
 
+def building_polys():
+    """Building footprints from the raw bbox OSM XML (UTM33 polygons)."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(os.path.join(DATA, 'raw', 'osm_friedenauer_bruecke_bbox.osm')).getroot()
+    nodes = {n.get('id'): n for n in root.findall('node')}
+    polys = []
+    for w in root.findall('way'):
+        tags = {t.get('k'): t.get('v') for t in w.findall('tag')}
+        if 'building' not in tags:
+            continue
+        coords = []
+        for nd in w.findall('nd'):
+            nn = nodes.get(nd.get('ref'))
+            if nn is not None:
+                coords.append(wgs84_to_utm33(float(nn.get('lat')), float(nn.get('lon'))))
+        if len(coords) >= 3:
+            polys.append(coords)
+    return polys
+
+
 def load_tophat_mask():
     """Multi-scale morphological top-hat object mask (tools/learn_tophat_mask.py)."""
     with open(os.path.join(DATA, 'dom_tophat_mask.json'), encoding='utf-8') as f:
@@ -116,6 +136,97 @@ def build_dom_mask(dom_grid, objects):
                 steps = max(1, int(math.hypot(e1 - e0, n1 - n0)))
                 for s in range(steps + 1):
                     _mark_circle(mask, h, e0 + (e1 - e0) * s / steps, n0 + (n1 - n0) * s / steps, r)
+    return mask
+
+
+def residential_road_mask(osm, h, line_buffer_m=3.0):
+    """Cells on residential roads: inside area:highway=residential polygons or
+    within line_buffer_m of highway=residential lines."""
+    mask = bytearray(h['ncols'] * h['nrows'])
+    for f in dedupe_areas(osm)['features']:
+        p = f['properties']
+        if p.get('area:highway') == 'residential':
+            for ring in geojson_rings(f):
+                poly = project_ring(ring)
+                xs = [q[0] for q in poly]
+                ys = [q[1] for q in poly]
+                cs = h['cellsize']
+                for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                                 min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+                    n = h['origin_y'] + (row + 0.5) * cs
+                    for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                                     min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                        e = h['origin_x'] + (col + 0.5) * cs
+                        if point_in_poly(e, n, poly):
+                            mask[row * h['ncols'] + col] = 1
+        elif p.get('highway') == 'residential' and f['geometry']['type'] == 'LineString':
+            pts = [wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+            for (e0, n0), (e1, n1) in zip(pts, pts[1:]):
+                steps = max(1, int(math.hypot(e1 - e0, n1 - n0)))
+                for s in range(steps + 1):
+                    _mark_circle(mask, h, e0 + (e1 - e0) * s / steps, n0 + (n1 - n0) * s / steps, line_buffer_m)
+    return mask
+
+
+PROTECTED_AREA_DIFF_M = 1.5  # area:highway polygon with median masked DOM-DGM >= this is elevated
+
+
+def protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask=None):
+    """Cells on protected, annotated surfaces: man_made=bridge polygons, layer=1
+    area:highway polygons, elevated area:highway polygons (median masked DOM-DGM
+    >= PROTECTED_AREA_DIFF_M), and building footprints. The DOM is kept there by
+    design (bridges/ramps/embankments annotate the DGM); everywhere else the
+    filtered DOM should reproduce the DGM."""
+    h, domv = dom_grid
+    _, dgmv = dgm_grid
+    nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+    mask = bytearray(nc * nr)
+
+    def mark_poly(poly):
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                         min(nr, int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                             min(nc, int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if point_in_poly(e, n, poly):
+                    mask[row * nc + col] = 1
+
+    def area_diff_median(poly, inset=2.0):
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        vals = []
+        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                         min(nr, int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                             min(nc, int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                e = h['origin_x'] + (col + 0.5) * cs
+                idx = row * nc + col
+                if point_in_poly(e, n, poly) and dist_to_poly_edges(e, n, poly) >= inset \
+                        and (obj_mask is None or not obj_mask[idx]):
+                    vals.append(domv[idx] - dgmv[idx])
+        if not vals:
+            return None
+        vals.sort()
+        return vals[len(vals) // 2]
+
+    for poly in bridge_polygons(osm):
+        mark_poly(poly)
+    for f in dedupe_areas(osm)['features']:
+        p = f['properties']
+        if 'area:highway' not in p:
+            continue
+        is_l1 = str(p.get('layer')) == '1'
+        for ring in geojson_rings(f):
+            poly = project_ring(ring)
+            med = area_diff_median(poly)
+            if is_l1 or (med is not None and med >= PROTECTED_AREA_DIFF_M):
+                mark_poly(poly)
+    for poly in building_polys():
+        mark_poly(poly)
     return mask
 
 

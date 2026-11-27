@@ -79,7 +79,7 @@ for (const f of renderFeatures) {
 const northPt = osm3d.projectRing([[13.337387, 52.472]])[0];
 const eastPt = osm3d.projectRing([[13.345, 52.467178]])[0];
 const fail0 = [];
-if (learnedCells < 100000) fail0.push(`learned object mask suspiciously small: ${learnedCells}`);
+if (learnedCells < 50000) fail0.push(`learned object mask suspiciously small: ${learnedCells}`);
 if (tophatCells < 10000) fail0.push(`top-hat mask suspiciously small: ${tophatCells}`);
 if (!(northPt[1] < -400)) fail0.push(`north must map to -z, got ${JSON.stringify(northPt)}`);
 if (!(eastPt[0] > 400)) fail0.push(`east must map to +x, got ${JSON.stringify(eastPt)}`);

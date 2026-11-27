@@ -85,25 +85,6 @@ def features(dom, dgm, nodata):
     return F, diff
 
 
-def building_polys(raw_osm_path):
-    import xml.etree.ElementTree as ET
-    root = ET.parse(raw_osm_path).getroot()
-    nodes = {n.get('id'): n for n in root.findall('node')}
-    polys = []
-    for w in root.findall('way'):
-        tags = {t.get('k'): t.get('v') for t in w.findall('tag')}
-        if 'building' not in tags:
-            continue
-        coords = []
-        for nd in w.findall('nd'):
-            nn = nodes.get(nd.get('ref'))
-            if nn is not None:
-                coords.append(hf.wgs84_to_utm33(float(nn.get('lat')), float(nn.get('lon'))))
-        if len(coords) >= 3:
-            polys.append(coords)
-    return polys
-
-
 def mark_polys(mask, h, polys):
     nr, nc = mask.shape
     cs = h['cellsize']
@@ -122,7 +103,7 @@ def mark_polys(mask, h, polys):
                     mask[row, col] = True
 
 
-def label_masks(h, dom, objects, osm, raw_osm_path):
+def label_masks(h, dom, objects, osm):
     nr, nc = dom.shape
     cs = h['cellsize']
     obj = np.zeros((nr, nc), dtype=bool)
@@ -140,11 +121,15 @@ def label_masks(h, dom, objects, osm, raw_osm_path):
                     rr, cc = row + dr, col + dc
                     if 0 <= rr < nr and 0 <= cc < nc and math.hypot(dr, dc) <= r + 1:
                         obj[rr, cc] = True
-    # buildings are elevated non-road plateaus with sharp feature edges (similar
-    # to embankments) - training them as "object" teaches the classifier edge
-    # shapes so road/ramp feature edges are not mistaken for objects
-    mark_polys(obj, h, building_polys(raw_osm_path))
+    # buildings are KEPT (not objects): their footprints come from OSM and are
+    # labeled as kept surface (like road). They are flat-topped plateaus with
+    # sharp feature edges (similar to embankments), so they teach the classifier
+    # what feature edges of kept surfaces look like - only radial/chaotic bumps
+    # (lamps, trees, signals, masts) remain positive "outlier" class
+    building = np.zeros((nr, nc), dtype=bool)
+    mark_polys(building, h, hf.building_polys())
     road = np.zeros((nr, nc), dtype=bool)
+    mark_polys(road, h, hf.building_polys())
     bridges = hf.bridge_polygons(osm)
     for f in osm['features']:
         p = f['properties']
@@ -180,7 +165,7 @@ def label_masks(h, dom, objects, osm, raw_osm_path):
                 e = h['origin_x'] + (col + 0.5) * cs
                 if hf.point_in_poly(e, n, poly):
                     bridge_only[row, col] = True
-    return obj, road, bridge_only
+    return obj, road, bridge_only, building
 
 
 def main():
@@ -195,16 +180,23 @@ def main():
     osm = hf.dedupe_areas(hf.load_osm())
 
     F, diff = features(dom, dgm, nodata)
-    raw_osm = os.path.join(REPO, 'data', 'raw', 'osm_friedenauer_bruecke_bbox.osm')
-    obj_gt, road_gt, bridge_only = label_masks(h_dom, dom, objects, osm, raw_osm)
+    obj_gt, road_gt, bridge_only, building_gt = label_masks(h_dom, dom, objects, osm)
+    protected = np.frombuffer(bytes(hf.protected_surface_mask(
+        (h_dom, dom.reshape(-1)), (h_dgm, dgm.reshape(-1)), osm,
+        bytearray(obj_gt.astype(np.uint8).tobytes()))),
+        dtype=bool).reshape(h_dom['nrows'], h_dom['ncols'])
     sl = slice(R, -R)
-    obj_gt, road_gt, bridge_only = obj_gt[sl, sl], road_gt[sl, sl], bridge_only[sl, sl]
+    obj_gt, road_gt, bridge_only, building_gt, protected = (obj_gt[sl, sl], road_gt[sl, sl],
+                                                             bridge_only[sl, sl], building_gt[sl, sl],
+                                                             protected[sl, sl])
     diff_s = diff[sl, sl]
     dom_s = dom[sl, sl]
     dgm_s = dgm[sl, sl]
 
     eligible = (diff_s >= DIFF_MIN) & (dom_s != nodata) & (dgm_s != nodata)
-    train = eligible & (obj_gt | road_gt) & ~(obj_gt & road_gt)
+    # mapped objects win over road labels: a lamp/tree standing on a road is an
+    # object, so the model learns radial bumps are objects even inside road polys
+    train = eligible & (obj_gt | road_gt)
     X = F[train]
     y = obj_gt[train].astype(int)
     print(f'training cells: {len(y)} (object {int(y.sum())}, road {int((1 - y).sum())})')
@@ -226,10 +218,10 @@ def main():
     proba = best_model.predict_proba(F[eligible])[:, 1]
     learned = np.zeros(dom.shape, dtype=bool)
     learned[sl, sl][eligible] = proba >= THRESH
-    # protect flat bridge-deck cells (trained as "road") from any false positive:
-    # inside bridge polygons, only keep detections that are clear local peaks
-    deck_flat = F[..., 2] < 1.0
-    learned[sl, sl] &= ~(bridge_only & deck_flat)
+    # protected surfaces are never learned-masked: bridge decks and layer=1
+    # areas (everything on a deck snaps to the deck median, and masking deck
+    # cells would corrupt it), elevated road areas (feature edges), buildings
+    learned[sl, sl] &= ~protected
 
     # sanity metrics on labeled cells
     y_true = obj_gt[train].astype(int)
