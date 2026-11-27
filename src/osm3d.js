@@ -4,6 +4,11 @@ import { wgs84ToUtm33 } from './utm.js';
 export const ORIGIN = wgs84ToUtm33(52.467178, 13.337387);
 const BRIDGE_BUFFER = 2.0;
 const DECK_CLAMP = 3.0;
+const STRUCT_DIFF = 2.0;
+const RAMP_RADIUS = 120.0;
+const VEHICULAR = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link',
+  'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'living_street',
+  'unclassified', 'road']);
 
 export function pointInPoly(x, y, poly) {
   let inside = false;
@@ -66,6 +71,22 @@ export function inBridgeMask(x, z, bridgePolys) {
   return false;
 }
 
+export function distToBridgeOutline(x, z, bridgePolys) {
+  let best = Infinity;
+  for (const poly of bridgePolys) best = Math.min(best, distToPolyEdges(x, z, poly));
+  return best;
+}
+
+export function onStructure(x, z, props, dgm, dom, bridgePolys) {
+  if (props['man_made'] === 'bridge' || props.bridge === 'yes') return true;
+  const diff = dom - dgm;
+  if (diff < STRUCT_DIFF) return false;
+  if (inBridgeMask(x, z, bridgePolys)) return true;
+  const cls = props.highway ?? props['area:highway'];
+  if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) return true;
+  return false;
+}
+
 export function deckMedians(domSampler, domGrid, bridgePolys) {
   const h = domGrid.header;
   const vals = domGrid.values;
@@ -95,12 +116,12 @@ export function deckMedians(domSampler, domGrid, bridgePolys) {
 export function makeHeightAssigner(dgmSampler, domSampler, bridgePolys, deckMed) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
-  return function assign(e, n) {
+  return function assign(e, n, props) {
     const dgm = dgmSampler(e, n);
     const dom = domSampler(e, n);
     const x = e - ORIGIN[0];
     const z = n - ORIGIN[1];
-    if (inBridgeMask(x, z, bridgePolys)) {
+    if (onStructure(x, z, props || {}, dgm, dom, bridgePolys)) {
       let top = dom;
       if (deckRef !== null) top = Math.min(Math.max(dom, dgm), deckRef + DECK_CLAMP);
       else top = Math.max(dom, dgm);
@@ -129,10 +150,7 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const ring = rings[0];
   const contour = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length);
   const pts = contour.map(([x, z]) => new THREE.Vector2(x, z));
-  const heights = contour.map(([x, z]) => {
-    const a = assign(x + ORIGIN[0], z + ORIGIN[1]);
-    return a;
-  });
+  const heights = contour.map(([x, z]) => assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties));
   const shape = new THREE.Shape(pts);
   const tris = THREE.ShapeUtils.triangulateShape(contour.map(([x, z]) => new THREE.Vector2(x, z)), []);
   const positions = [];
@@ -192,7 +210,7 @@ export function buildLineGeometry(feature, assign, opts) {
   const positions = [];
   const colors = [];
   const index = [];
-  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], z + ORIGIN[1]));
+  const hts = pts.map(([x, z]) => assign(x + ORIGIN[0], z + ORIGIN[1], feature.properties));
   pts.forEach(([x, z], i) => {
     const a = hts[i];
     const [px, pz] = i === 0 ? [pts[1][0] - x, pts[1][1] - z] : [x - pts[i - 1][0], z - pts[i - 1][1]];

@@ -48,7 +48,7 @@ class TestSampler(unittest.TestCase):
 
     def test_height_rule(self):
         be, bn = hf.BRIDGE_E, hf.BRIDGE_N
-        on = hf.assign_height(self.dgm, self.dom, be, bn, self.bridges, self.deck_med)
+        on = hf.assign_height(self.dgm, self.dom, be, bn, {}, self.bridges, self.deck_med)
         self.assertTrue(on['on_bridge'])
         self.assertGreater(on['dom'], 52.5)
         self.assertLess(on['dom'], 55.0)
@@ -56,9 +56,47 @@ class TestSampler(unittest.TestCase):
         med = max(m for m in self.deck_med if m is not None)
         self.assertLessEqual(on['height'], med + hf.DECK_CLAMP + 1e-6)
         h = self.dgm[0]
-        off = hf.assign_height(self.dgm, self.dom, h['origin_x'] + 5, h['origin_y'] + 5, self.bridges, self.deck_med)
+        off = hf.assign_height(self.dgm, self.dom, h['origin_x'] + 5, h['origin_y'] + 5, {}, self.bridges, self.deck_med)
         self.assertFalse(off['on_bridge'])
         self.assertAlmostEqual(off['height'], off['dgm'], places=6)
+
+    def way(self, osm_id):
+        return next(f for f in self.osm['features'] if f['properties'].get('osm_id') == osm_id)
+
+    def test_links_to_bridge_use_dom(self):
+        for wid, expect_e, expect_h in [(4463288, 387046.8, 52.5), (59156126, 387115.3, 51.6)]:
+            f = self.way(wid)
+            p = f['properties']
+            assert p['highway'] == 'motorway_link' and p.get('bridge') != 'yes'
+            verts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+            e, n = min(verts, key=lambda v: abs(v[0] - expect_e))
+            a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med)
+            self.assertTrue(a['on_bridge'], f'way {wid} ramp vertex should be on structure')
+            self.assertAlmostEqual(a['height'], expect_h, delta=1.0)
+            self.assertGreater(a['height'], a['dgm'] + 3.0)
+
+    def test_under_bridge_motorway_stays_on_dgm(self):
+        f = self.way(4472037)
+        p = f['properties']
+        for lon, lat in f['geometry']['coordinates']:
+            e, n = hf.wgs84_to_utm33(lat, lon)
+            a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med)
+            self.assertFalse(a['on_bridge'])
+            self.assertAlmostEqual(a['height'], a['dgm'], places=6)
+
+    def test_building_adjacent_service_stays_on_dgm(self):
+        f = self.way(1364350598)
+        p = f['properties']
+        for lon, lat in f['geometry']['coordinates']:
+            e, n = hf.wgs84_to_utm33(lat, lon)
+            a = hf.assign_height(self.dgm, self.dom, e, n, p, self.bridges, self.deck_med)
+            self.assertFalse(a['on_bridge'])
+
+    def test_topdown_visibility(self):
+        with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
+            m = json.load(f)
+        self.assertEqual(m['on_structure_buried_unclamped'], 0,
+                         'on-structure vertices must be visible from above (height >= DOM - tol)')
 
 
 class TestDomRenderMatch(unittest.TestCase):

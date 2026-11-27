@@ -29,6 +29,15 @@ it runs `npm install` + `npm run build -- --outDir ../dist/vibe-heightfield
 (All asset paths in `index.html` are relative, so the subfolder deployment works
 unchanged.)
 
+## Top-down visibility check (DOM from above)
+
+`tools/verify_topdown.py` checks, from above against the DOM surface, that every
+on-structure OSM vertex is visible (`height ≥ DOM − 1 m`): result in
+`data/raw/topdown_metrics.json` — 1176 on-structure vertices, **0 unclamped
+buried** (the 86 flagged are clamp-rejections of DOM outliers *beside* the deck,
+e.g. buildings at the abutment). Overlay image: `data/raw/topdown_dom_overlay.png`
+(DOM height colors + all OSM elements; flagged vertices in red).
+
 Controls (Google Earth style, three.js `OrbitControls` defaults): **left-drag
 orbit, right-drag pan, wheel zoom**. Panel: terrain DGM/DOM toggle, height-color
 mode (official palette), area/line toggles; hover shows DGM/DOM at the cursor.
@@ -108,24 +117,22 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    (`value[row * ncols + col]`, cell center at `origin + (col+0.5, row+0.5)`).
    For every polygon vertex — and edge points densified to ≈ 2 m spacing — sample
    the grids **bilinearly**.
-3. **Height assignment rule — per vertex, using the bridge outlines as the mask.**
-   - Every vertex (polygon or line) is tested against the `man_made=bridge`
-     polygons (point-in-polygon, with a ~2 m buffer):
-     - **inside a bridge polygon → height from DOM** (deck), so `man_made=bridge`
-       outlines, the `layer=1 bridge=yes` road/footway/cycleway lines on the deck,
-       and the on-deck segments of `motorway_link` ramps all ride on the deck;
-     - **outside → height from DGM**, so `area:highway` and highway lines on the
-       ground — including the motorway passing **under** the bridge in the rail
-       cutting — are draped on the terrain.
-   - A ramp way that runs from the ground up onto the bridge gets DOM heights on
-     the deck part and DGM on the ground part, per vertex → a smooth transition.
-   - Bridge polygons additionally get side walls extruded from the deck (DOM) down
-     to local **DGM** → a real 3D bridge over the cutting.
-   - Robustness for the deck height: per-vertex DOM is clamped to
-     `[DGM(vertex), deckMedian + 3 m]`, where `deckMedian` is the median DOM over
-     grid cell centers inside the bridge polygon **inset by ~2 m**. The inset
-     polygon is only a sampling mask — the rendered mesh keeps the **original OSM
-     vertices, unmodified and in order** (vertex→height correspondence is 1:1).
+3. **Height assignment rule — per vertex.** A vertex is *on a structure* if:
+   - the feature is `man_made=bridge` or tagged `bridge=yes`, **or**
+   - it lies inside a `man_made=bridge` polygon (+2 m buffer) **and** the DOM is
+     ≥ 2 m above the DGM there (deck present; under-bridge ground has DOM≈DGM and
+     stays down), **or**
+   - it is a vehicular road (`motorway`…`unclassified`, incl. links) within 120 m
+     of a bridge outline **and** DOM−DGM ≥ 2 m — this lifts the `motorway_link`
+     ramps connecting to the bridge, whose elevation is in the DOM.
+   On-structure vertices get **DOM** (deck/ramp), clamped to
+   `[DGM, deckMedian + 3 m]` where `deckMedian` is the median DOM over cell
+   centers inside the bridge polygon inset by ~2 m (sampling mask only — the
+   rendered mesh keeps the **original OSM vertices, unmodified and in order**,
+   vertex→height 1:1). All other vertices get **DGM** (ground/cutting, incl. the
+   motorway passing under the bridge and building-adjacent footways/services).
+   Bridge polygons additionally get side walls extruded from the deck (DOM) down
+   to local **DGM** → a real 3D bridge over the cutting.
 4. **Meshing (three.js).** Polygons → `THREE.Shape` → triangulated top face with
    per-vertex z + wall quads for bridges. `highway=*` lines → thin ribbons along
    the line at the per-vertex sampled height. The DGM grid becomes a displaced

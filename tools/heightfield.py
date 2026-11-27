@@ -14,6 +14,11 @@ BRIDGE_LAT, BRIDGE_LON = 52.467178, 13.337387
 BRIDGE_E, BRIDGE_N = wgs84_to_utm33(BRIDGE_LAT, BRIDGE_LON)
 BRIDGE_BUFFER = 2.0
 DECK_CLAMP = 3.0
+STRUCT_DIFF = 2.0
+RAMP_RADIUS = 120.0
+VEHICULAR = {'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link',
+             'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential',
+             'living_street', 'unclassified', 'road'}
 
 
 def load_grid(name):
@@ -147,6 +152,24 @@ def in_bridge_mask(x, y, bridge_polys, buffer_m=BRIDGE_BUFFER):
     return False
 
 
+def dist_to_bridge_outline(x, y, bridge_polys):
+    return min(dist_to_poly_edges(x, y, poly) for poly in bridge_polys)
+
+
+def on_structure(e, n, props, dgm, dom, bridge_polys):
+    if props.get('man_made') == 'bridge' or props.get('bridge') == 'yes':
+        return True
+    diff = dom - dgm
+    if diff < STRUCT_DIFF:
+        return False
+    if in_bridge_mask(e, n, bridge_polys):
+        return True
+    cls = props.get('highway') or props.get('area:highway')
+    if cls in VEHICULAR and dist_to_bridge_outline(e, n, bridge_polys) <= RAMP_RADIUS:
+        return True
+    return False
+
+
 def deck_medians(dom_grid, bridge_polys, inset_m=BRIDGE_BUFFER):
     h = dom_grid[0]
     nc, nr = h['ncols'], h['nrows']
@@ -170,10 +193,10 @@ def deck_medians(dom_grid, bridge_polys, inset_m=BRIDGE_BUFFER):
     return medians
 
 
-def assign_height(dgm_grid, dom_grid, e, n, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER):
+def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER):
     dgm = sample(dgm_grid, e, n)
     dom = sample(dom_grid, e, n)
-    if in_bridge_mask(e, n, bridge_polys, buffer_m):
+    if on_structure(e, n, props, dgm, dom, bridge_polys):
         med = max((m for m in deck_med if m is not None), default=None)
         top = dom
         if med is not None:
