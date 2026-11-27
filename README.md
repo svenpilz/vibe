@@ -135,6 +135,11 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    rendered mesh keeps the **original OSM vertices, unmodified and in order**,
    vertex→height 1:1). All other vertices get **DGM** (ground/cutting, incl. the
    motorway passing under the bridge and building-adjacent footways/services).
+   **Safety margin against height jumps**: for polygon vertices the elevation is
+   sampled at a point pulled ~2 m toward the polygon interior (verified inside,
+   halving fallback) instead of exactly at the boundary vertex, so neighboring
+   objects' cells can't bleed in through bilinear sampling. Line vertices sample
+   at their original position.
    Bridge polygons additionally get side walls extruded from the deck (DOM) down
    to local **DGM** → a real 3D bridge over the cutting.
 4. **Meshing (three.js).** Polygons → `THREE.Shape` → triangulated top face with
