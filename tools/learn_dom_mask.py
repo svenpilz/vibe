@@ -85,7 +85,44 @@ def features(dom, dgm, nodata):
     return F, diff
 
 
-def label_masks(h, dom, objects, osm):
+def building_polys(raw_osm_path):
+    import xml.etree.ElementTree as ET
+    root = ET.parse(raw_osm_path).getroot()
+    nodes = {n.get('id'): n for n in root.findall('node')}
+    polys = []
+    for w in root.findall('way'):
+        tags = {t.get('k'): t.get('v') for t in w.findall('tag')}
+        if 'building' not in tags:
+            continue
+        coords = []
+        for nd in w.findall('nd'):
+            nn = nodes.get(nd.get('ref'))
+            if nn is not None:
+                coords.append(hf.wgs84_to_utm33(float(nn.get('lat')), float(nn.get('lon'))))
+        if len(coords) >= 3:
+            polys.append(coords)
+    return polys
+
+
+def mark_polys(mask, h, polys):
+    nr, nc = mask.shape
+    cs = h['cellsize']
+    for poly in polys:
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        col0 = max(0, int((min(xs) - h['origin_x']) / cs - 0.5))
+        col1 = min(nc - 1, int((max(xs) - h['origin_x']) / cs - 0.5) + 1)
+        row0 = max(0, int((min(ys) - h['origin_y']) / cs - 0.5))
+        row1 = min(nr - 1, int((max(ys) - h['origin_y']) / cs - 0.5) + 1)
+        for row in range(row0, row1 + 1):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(col0, col1 + 1):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if hf.point_in_poly(e, n, poly):
+                    mask[row, col] = True
+
+
+def label_masks(h, dom, objects, osm, raw_osm_path):
     nr, nc = dom.shape
     cs = h['cellsize']
     obj = np.zeros((nr, nc), dtype=bool)
@@ -103,6 +140,10 @@ def label_masks(h, dom, objects, osm):
                     rr, cc = row + dr, col + dc
                     if 0 <= rr < nr and 0 <= cc < nc and math.hypot(dr, dc) <= r + 1:
                         obj[rr, cc] = True
+    # buildings are elevated non-road plateaus with sharp feature edges (similar
+    # to embankments) - training them as "object" teaches the classifier edge
+    # shapes so road/ramp feature edges are not mistaken for objects
+    mark_polys(obj, h, building_polys(raw_osm_path))
     road = np.zeros((nr, nc), dtype=bool)
     bridges = hf.bridge_polygons(osm)
     for f in osm['features']:
@@ -154,7 +195,8 @@ def main():
     osm = hf.dedupe_areas(hf.load_osm())
 
     F, diff = features(dom, dgm, nodata)
-    obj_gt, road_gt, bridge_only = label_masks(h_dom, dom, objects, osm)
+    raw_osm = os.path.join(REPO, 'data', 'raw', 'osm_friedenauer_bruecke_bbox.osm')
+    obj_gt, road_gt, bridge_only = label_masks(h_dom, dom, objects, osm, raw_osm)
     sl = slice(R, -R)
     obj_gt, road_gt, bridge_only = obj_gt[sl, sl], road_gt[sl, sl], bridge_only[sl, sl]
     diff_s = diff[sl, sl]

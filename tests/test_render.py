@@ -375,24 +375,38 @@ class TestSampler(unittest.TestCase):
         self.assertGreater(edge_tot, 100)
         self.assertLess(edge_masked / edge_tot, 0.08,
                         f'ramp feature edges must stay unfiltered (masked {edge_masked}/{edge_tot})')
-        # unmapped objects on the bridge island (way 1034305118) must be caught by the learned mask
-        f = self.way(1034305118)
-        poly = hf.project_ring(hf.geojson_rings(f)[0])
-        spikes = 0
-        spikes_learned = 0
+        # unmapped elevated objects OFF road areas should be learned-masked (the
+        # mapped lamp on the bridge island is covered by the geometric mask)
+        road_mask = bytearray(h['ncols'] * h['nrows'])
+        for f in self.osm['features']:
+            p = f['properties']
+            if p.get('man_made') == 'bridge' or 'area:highway' in p:
+                for ring in hf.geojson_rings(f):
+                    poly = hf.project_ring(ring)
+                    xs = [q[0] for q in poly]
+                    ys = [q[1] for q in poly]
+                    cs = h['cellsize']
+                    for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                                     min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+                        n = h['origin_y'] + (row + 0.5) * cs
+                        for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                                         min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                            e = h['origin_x'] + (col + 0.5) * cs
+                            if hf.point_in_poly(e, n, poly):
+                                road_mask[row * h['ncols'] + col] = 1
+        offroad = offroad_masked = 0
         for row in range(h['nrows']):
             n = h['origin_y'] + (row + 0.5) * h['cellsize']
             for col in range(h['ncols']):
-                e = h['origin_x'] + (col + 0.5) * h['cellsize']
-                if not hf.point_in_poly(e, n, poly):
-                    continue
                 idx = row * h['ncols'] + col
-                if self.dom[1][idx] - self.dgm[1][idx] >= 8.0:
-                    spikes += 1
-                    if learned[idx]:
-                        spikes_learned += 1
-        self.assertGreaterEqual(spikes, 2, 'expected the signal/lamp spikes on the island')
-        self.assertGreaterEqual(spikes_learned, spikes - 1, 'spikes on the island should be learned-masked')
+                if self.dom[1][idx] - self.dgm[1][idx] < 2.0 or road_mask[idx]:
+                    continue
+                offroad += 1
+                if learned[idx]:
+                    offroad_masked += 1
+        self.assertGreater(offroad, 1000)
+        self.assertGreater(offroad_masked / offroad, 0.5,
+                           'most elevated off-road cells (vegetation/buildings) should be learned-masked')
 
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
