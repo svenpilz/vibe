@@ -91,15 +91,17 @@ export function onStructure(x, z, props, dgm, dom, bridgePolys, kind = 'line') {
 export function areaInsetDomMedian(domSampler, domGrid, polyLocal, insetM = BRIDGE_BUFFER) {
   const h = domGrid.header;
   const vals = domGrid.values;
-  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
+  const cs = h.cellsize;
+  const [minX, minZ, maxX, maxZ] = polyBBox(polyLocal);
+  const [col0, col1, row0, row1] = cellRange(h, minX, minZ, maxX, maxZ);
   const inside = [];
-  for (let row = 0; row < nr; row++) {
+  for (let row = row0; row <= row1; row++) {
     const n = h.origin_y + (row + 0.5) * cs;
-    for (let col = 0; col < nc; col++) {
+    for (let col = col0; col <= col1; col++) {
       const e = h.origin_x + (col + 0.5) * cs;
       const x = e - ORIGIN[0], z = n - ORIGIN[1];
       if (pointInPoly(x, z, polyLocal) && distToPolyEdges(x, z, polyLocal) >= insetM) {
-        const v = vals[row * nc + col];
+        const v = vals[row * h.ncols + col];
         if (v !== h.nodata) inside.push(v);
       }
     }
@@ -109,22 +111,42 @@ export function areaInsetDomMedian(domSampler, domGrid, polyLocal, insetM = BRID
   return inside[inside.length >> 1];
 }
 
+function polyBBox(poly) {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const [x, z] of poly) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return [minX, minZ, maxX, maxZ];
+}
+
+function cellRange(h, minX, minZ, maxX, maxZ) {
+  const cs = h.cellsize;
+  const col0 = Math.max(0, Math.floor((minX + ORIGIN[0] - h.origin_x) / cs - 0.5));
+  const col1 = Math.min(h.ncols - 1, Math.ceil((maxX + ORIGIN[0] - h.origin_x) / cs - 0.5));
+  const row0 = Math.max(0, Math.floor((minZ + ORIGIN[1] - h.origin_y) / cs - 0.5));
+  const row1 = Math.min(h.nrows - 1, Math.ceil((maxZ + ORIGIN[1] - h.origin_y) / cs - 0.5));
+  return [col0, col1, row0, row1];
+}
+
 export function deckMedians(domSampler, domGrid, bridgePolys) {
   const h = domGrid.header;
   const vals = domGrid.values;
-  const nc = h.ncols;
-  const nr = h.nrows;
   const cs = h.cellsize;
   return bridgePolys.map((poly) => {
+    const [minX, minZ, maxX, maxZ] = polyBBox(poly);
+    const [col0, col1, row0, row1] = cellRange(h, minX, minZ, maxX, maxZ);
     const inside = [];
-    for (let row = 0; row < nr; row++) {
+    for (let row = row0; row <= row1; row++) {
       const n = h.origin_y + (row + 0.5) * cs;
-      for (let col = 0; col < nc; col++) {
+      for (let col = col0; col <= col1; col++) {
         const e = h.origin_x + (col + 0.5) * cs;
         const x = e - ORIGIN[0];
         const z = n - ORIGIN[1];
         if (pointInPoly(x, z, poly) && distToPolyEdges(x, z, poly) >= BRIDGE_BUFFER) {
-          const v = vals[row * nc + col];
+          const v = vals[row * h.ncols + col];
           if (v !== h.nodata) inside.push(v);
         }
       }

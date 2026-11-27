@@ -123,18 +123,18 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    - it lies within the 2D `man_made=bridge` polygon (+2 m buffer) **and** has
      `layer=1` — everything on the bridge (same layer, inside the bridge polygon)
      snaps to the bridge deck, **or**
-   - it lies inside the bridge polygon (+2 m buffer) **and** the DOM is ≥ 2 m
-     above the DGM there (deck present; under-bridge ground has DOM≈DGM and stays
-     down), **or**
-   - it is a vehicular road (`motorway`…`unclassified`, incl. links) within 120 m
-     of a bridge outline **and** DOM−DGM ≥ 2 m — this lifts the `motorway_link`
-     ramps connecting to the bridge, whose elevation is in the DOM.
-   On-structure vertices get **DOM** (deck/ramp), clamped to
-   `[DGM, deckMedian + 3 m]` where `deckMedian` is the median DOM over cell
-   centers inside the bridge polygon inset by ~2 m (sampling mask only — the
-   rendered mesh keeps the **original OSM vertices, unmodified and in order**,
-   vertex→height 1:1). All other vertices get **DGM** (ground/cutting, incl. the
-   motorway passing under the bridge and building-adjacent footways/services).
+   - it is a **line** of a vehicular road (`motorway`…`unclassified`, incl. links)
+     within 120 m of a bridge outline **and** DOM−DGM ≥ 2 m — this lifts the
+     `motorway_link` ramps connecting to the bridge, whose elevation is in the DOM.
+   On-structure **areas** get the **inset-median DOM** of their own polygon (median
+   over cell centers ≥ 2 m inside the boundary), so wide motorway areas don't pick
+   up ramp/street-lamp heights between the carriageways; on-structure **lines** get
+   per-vertex DOM. All heights are clamped to `[DGM, deckMedian + 3 m]`
+   (`deckMedian` = median DOM over cell centers inside the bridge polygon inset by
+   ~2 m — a sampling mask only; the rendered mesh keeps the **original OSM
+   vertices, unmodified and in order**, vertex→height 1:1). All other vertices get
+   **DGM** (ground/cutting, incl. motorway areas passing *under* bridges, which
+   have no `layer=1`).
    **Safety margin against height jumps**: for polygon vertices the elevation is
    sampled at a point pulled ~2 m toward the polygon interior (verified inside,
    halving fallback) instead of exactly at the boundary vertex, so neighboring

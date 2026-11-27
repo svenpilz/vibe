@@ -175,12 +175,13 @@ def on_structure(e, n, props, dgm, dom, bridge_polys, kind='line'):
 
 def area_inset_dom_median(dom_grid, poly, inset_m=BRIDGE_BUFFER):
     h, vals = dom_grid
-    nc, nr = h['ncols'], h['nrows']
+    nc = h['ncols']
     cs = h['cellsize']
+    col0, col1, row0, row1 = _cell_range(h, poly)
     inside = []
-    for row in range(nr):
+    for row in range(row0, row1 + 1):
         n = h['origin_y'] + (row + 0.5) * cs
-        for col in range(nc):
+        for col in range(col0, col1 + 1):
             e = h['origin_x'] + (col + 0.5) * cs
             if point_in_poly(e, n, poly) and dist_to_poly_edges(e, n, poly) >= inset_m:
                 v = vals[row * nc + col]
@@ -192,16 +193,28 @@ def area_inset_dom_median(dom_grid, poly, inset_m=BRIDGE_BUFFER):
     return inside[len(inside) // 2]
 
 
+def _cell_range(h, poly):
+    cs = h['cellsize']
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    col0 = max(0, int((min(xs) - h['origin_x']) / cs - 0.5))
+    col1 = min(h['ncols'] - 1, int((max(xs) - h['origin_x']) / cs - 0.5) + 1)
+    row0 = max(0, int((min(ys) - h['origin_y']) / cs - 0.5))
+    row1 = min(h['nrows'] - 1, int((max(ys) - h['origin_y']) / cs - 0.5) + 1)
+    return col0, col1, row0, row1
+
+
 def deck_medians(dom_grid, bridge_polys, inset_m=BRIDGE_BUFFER):
     h = dom_grid[0]
-    nc, nr = h['ncols'], h['nrows']
+    nc = h['ncols']
     cs = h['cellsize']
     medians = []
     for poly in bridge_polys:
+        col0, col1, row0, row1 = _cell_range(h, poly)
         vals = []
-        for row in range(nr):
+        for row in range(row0, row1 + 1):
             n = h['origin_y'] + (row + 0.5) * cs
-            for col in range(nc):
+            for col in range(col0, col1 + 1):
                 e = h['origin_x'] + (col + 0.5) * cs
                 if point_in_poly(e, n, poly) and dist_to_poly_edges(e, n, poly) >= inset_m:
                     v = dom_grid[1][row * nc + col]
