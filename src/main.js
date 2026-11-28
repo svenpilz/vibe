@@ -262,8 +262,9 @@ function wireUi() {
 (async () => {
   try {
     wireUi();
-    const [dgm, dom, osmData, objData, bldData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dgmH, dom, osmData, objData, bldData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_friedenauer_bruecke'),
+      loadGrid('data/dgm_harmonic_friedenauer_bruecke'),
       loadGrid('data/dom_friedenauer_bruecke'),
       loadJson('data/osm_friedenauer_bruecke.geojson'),
       loadJson('data/osm_objects_friedenauer_bruecke.geojson'),
