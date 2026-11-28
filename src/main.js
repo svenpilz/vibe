@@ -319,6 +319,9 @@ function wireUi() {
     // the CNN training-target grid all cover the full OSM region
     // (dgm/dom_osm_region), so the filtered DOM - not the raw DGM - drives
     // elevations everywhere, incl. S Schoeneberg and Innsbrucker Platz
+    // bridge polygons in scene coordinates - needed BEFORE the ground-grid
+    // overwrite below (the canyon fill must know where the bridges are)
+    bridgePolys = buildBridgePolys(osm);
     // DOM-filtered everywhere at ground level, EXCEPT under bridge footprints:
     // there the canyon-filled (rim-interpolated) DGM is used instead of the deck
     const domfGround = { header: dom.header, values: new Float32Array(cnnHeight.values) };
@@ -344,7 +347,6 @@ function wireUi() {
     grids.domt = trainTarget;
     samplers.domt = makeSampler(grids.domt);
     luts.domt = luts.dom;
-    bridgePolys = buildBridgePolys(osm);
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
     assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmH);
     // virtual placeholder ground (grass) with building holes; base = canyon-filled

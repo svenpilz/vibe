@@ -336,6 +336,21 @@ class TestRegionGrids(unittest.TestCase):
         self.assertLess(hh['p99_adjacent_jump_inside_hole_m'], 1.0,
                         'region canyon fill must be smooth inside the hole (33 bridges, more diverse cuts than the window)')
 
+    def test_bridge_polys_built_before_ground_overwrite(self):
+        # regression: bridgePolys must be assigned BEFORE the domfGround loop that
+        # overwrites bridge-footprint cells with the canyon DGM - otherwise the
+        # loop iterates an empty array and the ground layer fills up to the deck
+        # under bridges (as if the bridge did not mask the area)
+        with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:
+            main_js = f.read()
+        i_assign = main_js.find('bridgePolys = buildBridgePolys(osm)')
+        i_loop = main_js.find('for (const poly of bridgePolys)')
+        self.assertGreaterEqual(i_assign, 0, 'viewer must build bridgePolys from the OSM data')
+        self.assertGreaterEqual(i_loop, 0, 'viewer must overwrite bridge-footprint cells in the ground grid')
+        self.assertLess(i_assign, i_loop,
+                        'bridgePolys must be built before the domfGround canyon-overwrite loop, '
+                        'else the ground layer fills the area under bridges up to the deck')
+
 
 class TestRegionPipeline(unittest.TestCase):
     """Region-wide mask/CNN outputs (tools run with the 'region' arg):

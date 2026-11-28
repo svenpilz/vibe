@@ -132,7 +132,7 @@ const bldRings = bld.features.map((f) => osm3d.projectRing(osm3d.ringsOf(f)[0]))
 const bmask = osm3d.rasterizePolysMask(domH, bldRings);
 const bcells = bmask.reduce((a, b) => a + b, 0);
 if (bcells < 20000) fail0.push(`building cutout mask too small: ${bcells}`);
-// canyon-filled DGM: bridge hole filled along the cut centerline (no nodata inside bridge footprint)
+// canyon-filled DGM: bridge area masked, hole interpolated orthogonal to the bridge tangent (no nodata inside bridge footprint)
 const harmH = JSON.parse(readFileSync(join(repo, 'data/dgm_canyon_osm_region.json'), 'utf8'));
 const harmVals = new Float32Array(readFileSync(join(repo, 'data/dgm_canyon_osm_region.bin')).buffer);
 if (harmH.ncols !== domH.ncols || harmVals.length !== domH.ncols * domH.nrows) fail0.push('dgm_canyon region grid header/size mismatch');
@@ -153,9 +153,10 @@ for (const poly of bridgePolys) {
   }
 }
 if (holeBad > 0) fail0.push(`canyon-filled DGM has ${holeBad} nodata cells inside bridge footprints (hole not filled)`);
-// mirror src/main.js: domf ground with bridge-footprint cells overwritten by
-// the canyon-filled DGM (ground under bridges = interpolated ground, not deck)
-const domfGroundVals = new Float32Array(domVals);
+// mirror src/main.js: domf ground starts from the CNN filtered-DOM grid, with
+// bridge-footprint cells overwritten by the canyon-filled DGM (ground under
+// bridges = interpolated ground, not deck)
+const domfGroundVals = new Float32Array(cnnVals);
 for (const poly of bridgePolys) {
   const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
   const c0 = Math.max(0, Math.floor((Math.min(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5));
@@ -180,7 +181,7 @@ if (!(gTris < fullTris && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutou
 const bg = osm3d.buildBuildingGeometry(bldRings[0], 60, 45);
 if (!bg[0] || !bg[1] || bg[0].getIndex().count === 0 || bg[1].getIndex().count === 0) fail0.push('building geometry empty');
 const gp = groundGeo.getAttribute('position');
-if (!(gp.getY(0) < domVals[0])) fail0.push('ground layer must sit below the filtered-DOM surface (no z-fighting)');
+if (!(gp.getY(0) < cnnVals[0])) fail0.push('ground layer must sit below the filtered-DOM surface (no z-fighting)');
 // the ground layer comes from the DOM-filtered grid: the viaduct area
 // (way/1281699603) must be visible in it (elevated above the local DGM), while
 // under the Friedenauer bridge it must stay at the canyon ground, not the deck
