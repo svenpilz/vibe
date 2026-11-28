@@ -630,28 +630,32 @@ export function buildGroundMesh(dgmGrid, domfGrid, buildingMask) {
       gMin[i] = m;
     }
   }
-  const positions = new Float32Array(nc * nr * 3);
-  const colors = new Float32Array(nc * nr * 3);
+  const step = nc * nr > 1000000 ? 2 : 1; // coarser mesh over the big region grid
+  const snc = Math.ceil(nc / step);
+  const snr = Math.ceil(nr / step);
+  const positions = new Float32Array(snc * snr * 3);
+  const colors = new Float32Array(snc * snr * 3);
   let seed = 7;
   const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  for (let row = 0; row < nr; row++) {
-    for (let col = 0; col < nc; col++) {
+  for (let row = 0, sr = 0; row < nr; row += step, sr++) {
+    for (let col = 0, sc = 0; col < nc; col += step, sc++) {
       const i = row * nc + col;
-      positions[i * 3] = ox + (col + 0.5) * cs;
-      positions[i * 3 + 1] = gMin[i] - GROUND_OFFSET;
-      positions[i * 3 + 2] = oz - (row + 0.5) * cs;
+      const si = sr * snc + sc;
+      positions[si * 3] = ox + (col + 0.5) * cs;
+      positions[si * 3 + 1] = gMin[i] - GROUND_OFFSET;
+      positions[si * 3 + 2] = oz - (row + 0.5) * cs;
       const s = 0.85 + 0.3 * rnd();
-      colors[i * 3] = 0.23 * s;   // generic placeholder grass
-      colors[i * 3 + 1] = 0.40 * s;
-      colors[i * 3 + 2] = 0.17 * s;
+      colors[si * 3] = 0.23 * s;   // generic placeholder grass
+      colors[si * 3 + 1] = 0.40 * s;
+      colors[si * 3 + 2] = 0.17 * s;
     }
   }
   const index = [];
-  for (let row = 0; row < nr - 1; row++) {
-    for (let col = 0; col < nc - 1; col++) {
+  for (let row = 0, sr = 0; row < nr - step; row += step, sr++) {
+    for (let col = 0, sc = 0; col < nc - step; col += step, sc++) {
       if (buildingMask && buildingMask[row * nc + col]) continue; // building cutout
-      const a = row * nc + col;
-      index.push(a, a + 1, a + nc, a + 1, a + nc + 1, a + nc);
+      const a = sr * snc + sc;
+      index.push(a, a + 1, a + snc, a + 1, a + snc + 1, a + snc);
     }
   }
   const geo = new THREE.BufferGeometry();

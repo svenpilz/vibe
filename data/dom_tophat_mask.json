@@ -10,18 +10,18 @@
   ],
   "threshold_m": 2.0,
   "diff_min_m": 1.0,
-  "masked_cells": 84876,
+  "masked_cells": 84702,
   "elevated_cells": 226420,
   "lamp_tree_covered": [
-    38337,
-    48199
+    38250,
+    48112
   ],
   "protected_road_edge_cells_masked": [
     0,
     4565
   ],
   "protected_road_interior_cells_masked": [
-    26,
+    24,
     6643
   ],
   "ground_road_object_cells_masked": [

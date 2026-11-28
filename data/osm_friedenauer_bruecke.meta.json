@@ -11,10 +11,10 @@
     ]
   },
   "bbox_wgs84": [
-    13.3328,
-    52.4638,
-    13.348,
-    52.4705
+    13.331,
+    52.4625,
+    13.381,
+    52.4805
   ],
   "filter": {
     "area:highway": true,
@@ -24,11 +24,11 @@
   },
   "source": "https://api.openstreetmap.org/api/0.6/map?bbox=... (ODbL, (c) OpenStreetMap contributors)",
   "counts": {
-    "features": 1686,
-    "ways": 1683,
-    "relations": 3,
-    "nodes": 8562,
-    "object_features": 1247
+    "features": 10093,
+    "ways": 10068,
+    "relations": 25,
+    "nodes": 44463,
+    "object_features": 8186
   },
   "objects_filter": {
     "highway=street_lamp": true,

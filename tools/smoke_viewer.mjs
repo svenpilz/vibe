@@ -122,6 +122,9 @@ if (!tgtOk) fail0.push('dom_train_target grid header/size mismatch');
 // ground layer + extruded buildings
 const bld = JSON.parse(readFileSync(join(repo, 'data/osm_buildings_friedenauer_bruecke.geojson'), 'utf8'));
 if (!bld.features || bld.features.length < 500) fail0.push(`buildings geojson missing/small: ${bld.features && bld.features.length}`);
+const nParts = bld.features.filter((f) => f.properties.building_part).length;
+const nParents = bld.features.filter((f) => f.properties.has_parts).length;
+if (nParts < 100 || nParents < 50) fail0.push(`building:parts not extracted/linked: ${nParts} parts, ${nParents} parents`);
 const bldRings = bld.features.map((f) => osm3d.projectRing(osm3d.ringsOf(f)[0]));
 const bmask = osm3d.rasterizePolysMask(domH, bldRings);
 const bcells = bmask.reduce((a, b) => a + b, 0);
@@ -166,26 +169,35 @@ const bridge = boxes.filter(b => b.cls === 'bridge');
 const areaSpans = boxes.filter(b => b.area).map(b => b.span);
 const fail = [...fail0];
 if (errors.length) fail.push(`build errors: ${errors.join('; ')}`);
-const expectedAreas = renderFeatures.filter(f => 'area:highway' in f.properties || f.properties['man_made'] === 'bridge').length;
+const expectedAreas = renderFeatures.filter(f => 'area:highway' in f.properties || f.properties['man_made'] === 'bridge'
+  || ('railway' in f.properties && f.geometry.type === 'Polygon')).length;
 if (nArea !== expectedAreas) fail.push(`areas ${nArea} != ${expectedAreas} after dedupe`);
 if (dropped < 10) fail.push(`dedupe dropped only ${dropped} coincident area polygons`);
 if (renderFeatures.some(f => f.properties.osm_id === 1115383773)) fail.push('known duplicate area 1115383773 not deduped');
 if (nLine < 1000) fail.push(`too few lines rendered: ${nLine}`);
 if (nRail < 5) fail.push(`train tracks (railway=*) not rendered: ${nRail}`);
-if (nBridge !== 2) fail.push(`bridge features ${nBridge} != 2`);
+const expBridge = renderFeatures.filter((f) => f.properties['man_made'] === 'bridge').length;
+if (nBridge !== expBridge) fail.push(`bridge features ${nBridge} != ${expBridge}`);
 const decks = bridge.filter(b => !b.wall);
 const walls = bridge.filter(b => b.wall);
-if (bridge.length !== 4 || decks.length !== 2 || walls.length !== 2) fail.push(`bridge meshes wrong: ${JSON.stringify(bridge)}`);
+if (bridge.length !== 2 * nBridge || decks.length !== nBridge || walls.length !== nBridge) fail.push(`bridge meshes wrong: decks ${decks.length} walls ${walls.length} features ${nBridge}`);
 for (const d of decks) {
-  if (d.maxY <= 45) fail.push(`bridge deck too low: maxY ${d.maxY}`);
+  if (d.maxY <= 30) fail.push(`bridge deck implausibly low: maxY ${d.maxY}`);
+  if (d.id === 396510718 && d.maxY <= 45) fail.push(`Friedenauer Bruecke deck too low: maxY ${d.maxY}`);
   const w = walls.find(x => x.id === d.id);
   if (!w || Math.abs(w.maxY - d.maxY) > 0.01 || w.minY > d.maxY - 1.5) {
     fail.push(`bridge wall must start at the deck and drop ~2 m, not to the ground: ${JSON.stringify(w)}`);
   }
 }
+const wx0 = domH.origin_x - osm3d.ORIGIN[0], wx1 = domH.origin_x + domH.ncols - osm3d.ORIGIN[0];
+const wz0 = osm3d.ORIGIN[1] - (domH.origin_y + domH.nrows), wz1 = osm3d.ORIGIN[1] - domH.origin_y;
 for (const w of walls) {
   const f = osm.features.find(x => x.properties.osm_id === w.id);
-  const ring = osm3d.projectRing(f.geometry.coordinates[0]);
+  const rings = osm3d.ringsOf(f);
+  if (!rings.length) continue;
+  const ring = osm3d.projectRing(rings[0]);
+  const xs = ring.map(p => p[0]), zs = ring.map(p => p[1]);
+  if (Math.max(...xs) < wx0 || Math.min(...xs) > wx1 || Math.max(...zs) < wz0 || Math.min(...zs) > wz1) continue;
   let floor = Infinity;
   for (let row = 0; row < domH.nrows; row++) {
     for (let col = 0; col < domH.ncols; col++) {

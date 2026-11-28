@@ -1,9 +1,11 @@
 # OSM 3D Heightfield — Friedenauer Brücke, Berlin
 
-Combines OpenStreetMap polygons (`area:highway`, `man_made=bridge` around the
-**Friedenauer Brücke** in Berlin-Schöneberg) with Berlin's official 1 m height
-rasters **DGM1** and **DOM1**, to render the OSM polygons in a 3D viewer with
-Google-Earth-style mouse controls.
+Combines OpenStreetMap polygons/lines (`area:highway`, `man_made=bridge`,
+`highway=*`, `railway=*`) for the **Friedenauer Brücke** area in
+Berlin-Schöneberg — extended to include **S Schöneberg** and **Innsbrucker
+Platz** to the north/east (OSM bbox 13.331, 52.4625 – 13.381, 52.4805) — with
+Berlin's official 1 m height rasters **DGM1** and **DOM1**, to render the OSM
+polygons in a 3D viewer with Google-Earth-style mouse controls.
 
 Status: **implemented** — 3D viewer combining OSM polygons/lines with the DGM/DOM
 grids, Google-Earth-style mouse controls, height-color mode, and an offline
@@ -34,9 +36,9 @@ unchanged.)
 `tools/verify_topdown.py` checks, from above against the DOM surface, that every
 on-structure OSM vertex is visible (`height ≥ robust DOM − 1 m`, where the robust
 DOM is the 5×5 m window median, so lamp/tree pixels don't cause false alarms):
-result in `data/raw/topdown_metrics.json` — 533 on-structure vertices, **0
-unclamped buried** (the flagged ones are clamp-rejections of DOM outliers or
-intentional flat-deck snaps of `layer=1` inside the bridge polygon). Overlay
+result in `data/raw/topdown_metrics.json` — 5142 on-structure vertices, **0
+unclamped buried** (the 1 flagged vertex is an intentional flat-deck snap of a
+bridge area inside its own bridge polygon). Overlay
 image: `data/raw/topdown_dom_overlay.png` (DOM height colors + all OSM elements;
 flagged vertices in red).
 
@@ -78,28 +80,29 @@ hover readout lets you compare DGM/DOM per point.
 
 | File | Content |
 | --- | --- |
-| `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 1686 features: 412 `area:highway` polygons, 2 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke”), 1255 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck — plus 17 `railway=*` features (8 `light_rail` S-Bahn tracks, 4 `platform_edge`, 3 `disused`, 2 `platform`) rendered like roads (dark ballast color, 2–3 m wide ribbons) |
+| `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 10 093 features: 1589 `area:highway` polygons, 33 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke” and the S-Bahn/road bridges around S Schöneberg), 7996 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck — plus 453 `railway=*` features (155 `light_rail`, 127 `rail`, 100 `disused`, …) rendered like roads (dark ballast color, 2–3 m wide ribbons) |
 | `osm_friedenauer_bruecke.meta.json` | Extract metadata; bridge center in WGS84 and UTM33 (387056.77 E / 5814300.79 N) |
-| `osm_objects_friedenauer_bruecke.geojson` | 1247 OSM point/line objects that appear in the DOM: 351 `highway=street_lamp`, 893 `natural=tree`, 3 `natural=tree_row` — used to **mask DOM cells** (see below) |
-| `osm_buildings_friedenauer_bruecke.geojson` | 697 OSM building polygons (from the raw bbox XML, `tools/extract_buildings.py`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights |
+| `osm_objects_friedenauer_bruecke.geojson` | 8186 OSM point/line objects that appear in the DOM: 2397 `highway=street_lamp`, 5784 `natural=tree`, 5 `natural=tree_row` — used to **mask DOM cells** (see below) |
+| `osm_buildings_friedenauer_bruecke.geojson` | 4742 OSM building polygons from the raw bbox XML (`tools/extract_buildings.py`): plain `building` ways **plus 478 `building:part` ways** spatially linked to their parent building (136 parents marked `has_parts`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights; buildings with parts render as one prism per part |
 | `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
 | `dgm_canyon_friedenauer_bruecke.json` + `.bin` | DGM1 with the bridge-occluded hole filled along the cut/canyon centerline (`tools/harmonize_ground.py`; the raw DGM is broken under the bridge) — used for the ground layer and under-bridge features |
-| `dgm_osm_region.json` + `.bin`, `dom_osm_region.json` + `.bin` | DGM1/DOM1 for the **whole OSM data region** (1051×770 cells @ 1 m covering the OSM bbox, `tools/fetch_height_region.py`), 100% tile coverage |
+| `dgm_osm_region.json` + `.bin`, `dom_osm_region.json` + `.bin` | DGM1/DOM1 for the **whole OSM data region** (3443×2080 cells @ 1 m, origin 386610/5813713, covering the OSM bbox incl. S Schöneberg + Innsbrucker Platz, `tools/fetch_height_region.py`), 100% tile coverage — the viewer renders from these region grids |
 | `raw/` | Unfiltered OSM bbox XML, filtered OSM XML, Atom feed snapshots (provenance) |
 
 Sources and licenses:
 
-- OSM: `https://api.openstreetmap.org/api/0.6/map?bbox=13.335,52.464,13.348,52.472` — © OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
+- OSM: `https://api.openstreetmap.org/api/0.6/map?bbox=13.331,52.4625,13.381,52.4805` (fetched as 4 sub-bboxes and merged — the map endpoint caps at 50 000 nodes per request; `tools/fetch_osm.py --refresh`) — © OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
 - DGM1/DOM1: Geoportal Berlin (GDI) INSPIRE download service (Atom), tiles `DGM1_386_5814.zip` / `DOM1_386_5814.zip` from `https://gdi.berlin.de/data/dgm1/atom/0.atom` and `https://gdi.berlin.de/data/dom/atom/0.atom`, distributed as 2 km × 2 km XYZ tiles (`Rechtswert Hochwert Höhe`, 1 m grid, pixel centers at .5 offsets, EPSG:25833, DHHN2016) — [dl-de/by-2.0](https://www.govdata.de/dl-de/by-2-0), © Geoportal Berlin.
 
 Re-fetch everything (stdlib only):
 
 ```bash
-python3 tools/fetch_osm.py            # OSM API -> data/raw + data/*.geojson
+python3 tools/fetch_osm.py --refresh  # OSM API (tiled on the 50k-node cap) -> data/raw + data/*.geojson
 python3 tools/fetch_height.py         # GDI Atom feeds -> 2 km tiles -> cropped 600x600 grids -> data/*.bin/.json
 python3 tools/fetch_height_region.py  # same tiles, whole OSM region -> data/*_osm_region.{bin,json}
-python3 tools/harmonize_ground.py     # canyon-centerline fill of the under-bridge hole -> data/dgm_canyon_*
+python3 tools/harmonize_ground.py dgm_osm_region dgm_canyon_osm_region  # canyon-centerline fill -> data/dgm_canyon_*
+python3 tools/extract_buildings.py    # raw bbox XML -> data/osm_buildings_*.geojson (incl. building:part)
 ```
 
 ## DGM vs DOM
@@ -215,12 +218,12 @@ python3 tools/harmonize_ground.py     # canyon-centerline fill of the under-brid
    in residential areas it looks as if you just added buildings. Verified on
    **residential roads** (`tools/verify_residential.py` →
    `data/raw/residential_metrics.json`, guarded by `test_residential_filter_stress`
-   in the test suite): on 20,361 ground-level residential cells (annotated
+   in the test suite): on 24,548 ground-level residential cells (annotated
    surfaces already excluded) the unmasked DOM matches the DGM with median
-   0.02 m, p95 1.30 m; after filtering, |filtered DOM−DGM| median 0.00 m,
-   p95 = 1.06 m, max 2.76 m (the 42.9 % masked cells are the object spikes,
-   median 9.82 m above the DGM).
-   **Buildings are kept**: 0.02 % of 89,286 building cells masked, unmasked
+   0.02 m, p95 1.27 m; after filtering, |filtered DOM−DGM| median 0.00 m,
+   p95 = 1.02 m, max 2.76 m (the 45.4 % masked cells are the object spikes,
+   median 9.98 m above the DGM).
+   **Buildings are kept**: 0.03 % of 89,461 building cells masked, unmasked
    building cells sit at median 18.4 m DOM−DGM (98.1 % > 3 m).
    **Validation areas** (`test_protected_area_validation`): way/949520998
    (parking, layer=1) and way/1034305118 (traffic island, layer=1) on the deck
@@ -236,15 +239,15 @@ python3 tools/harmonize_ground.py     # canyon-centerline fill of the under-brid
    **Hyperparameter search** (3-fold CV, validation on residential ground *excluding
    the bridge area*): lr {0.01, 0.02, 0.05}, batch {128, 256}, epochs {8…28},
    wider nets (16/16/16, 32/32), larger first conv (k1=5, win 13/15), 48k samples —
-   **lr 0.01, 28 epochs, batch 256 won**: CV RMSE 1.97 m (baseline lr 0.02: 2.04 m;
+   **lr 0.01, 28 epochs, batch 256 won**: CV RMSE 1.74 m (baseline lr 0.02: 2.04 m;
    lr 0.05 and 48k samples diverged). At write time the combined object mask is
    applied off protected surfaces (masked cells fall back to the DGM), on protected
    surfaces the spike-cleaned DOM is used, and off protected surfaces the CNN
    prediction is clamped to ±1 m around the DGM (the target there is exactly 0 —
    this removes structure bleed at protected-area edges). Ships
-   `data/dom_cnn_height.bin` (float32 grid, CV RMSE 1.97 m; on residential ground
-   RMSE 0.09 m, p90 0.14 m, max 1.0 m, roughness ×1.9 of the DGM itself; buildings
-   RMSE 0.0; held-out ramps/bridges raw CNN RMSE 1.17 m) plus
+   `data/dom_cnn_height.bin` (float32 grid, CV RMSE 1.74 m; on residential ground
+   RMSE 0.12 m, max 1.0 m; buildings RMSE 0.0; held-out ramps/bridges raw CNN
+   RMSE 1.26 m) plus
    `data/dom_train_target.bin` (the absolute training-target grid, shown by the
    `domt` terrain radio). The viewer shows the CNN grid as the "DOM filtered"
    terrain; OSM default elevations currently use the training-target grid
@@ -290,14 +293,17 @@ python3 tools/harmonize_ground.py     # canyon-centerline fill of the under-brid
    footprint also sample the canyon-filled DGM. It is always the lowest surface
    (OSM features sit ≥ 0.3 m above their assigned height), so it never occludes
    features and never z-fights. OSM building footprints
-   (`data/osm_buildings_friedenauer_bruecke.geojson`, 697 ways from the raw bbox
-   XML via `tools/extract_buildings.py`) are **cut out** of the ground mesh (cell
-   centers inside a footprint are dropped) and rendered as **extruded prisms**:
-   roof at the median DOM over the footprint (inset 2 m, object mask applied) —
-   i.e. building heights come from the elevation data — walls down to the local
-   DGM. Validated against OSM `building:levels` (`levels×3 m` underestimates by
-   ~5 m median since it misses roofs/attics; the DOM height is the measured
-   value — see `test_building_heights_from_elevation_data`).
+   (`data/osm_buildings_friedenauer_bruecke.geojson`, 4742 ways from the raw bbox
+   XML via `tools/extract_buildings.py`, incl. `building:part` ways) are **cut out**
+   of the ground mesh (cell centers inside a footprint are dropped) and rendered
+   as **extruded prisms**: roof at the median DOM over the footprint (inset 2 m,
+   object mask applied) — i.e. building heights come **from the elevation data,
+   not from levels** — walls down to the local DGM. Buildings that have
+   `building:part` ways render as **one prism per part** (each with its own DOM
+   roof height); the part footprints are cut out of the ground layer. Validated
+   against OSM `building:levels` (`levels×3 m` underestimates by ~5 m median
+   since it misses roofs/attics; the DOM height is the measured value — see
+   `test_building_heights_from_elevation_data`).
 4. **Meshing (three.js).** Polygons → `THREE.Shape` → triangulated top face with
    per-vertex z + wall quads for bridges. `highway=*` lines → thin ribbons along
    the line at the per-vertex sampled height. The DGM grid becomes a displaced
@@ -306,16 +312,19 @@ python3 tools/harmonize_ground.py     # canyon-centerline fill of the under-brid
    order by OSM `layer` tag
    (bridge `layer=1` last/on top); ground surfaces get a +0.1 m offset to avoid
    z-fighting with the terrain.
-5. **Window/edge robustness.** The 600×600 m raster window is authoritative:
-   sample coordinates are clamped into the grid (no out-of-bounds), sampling is
-   bilinear with the pixel-center convention, and nodata falls back
-   nearest-valid-corner → spiral nearest-valid → the other model → window min.
-   Features fully outside the window are kept in the data but not rendered.
+5. **Window/edge robustness.** The region raster grids (3443×2080 m around the
+   OSM bbox) are authoritative: sample coordinates are clamped into the grid (no
+   out-of-bounds), sampling is bilinear with the pixel-center convention, and nodata
+   falls back nearest-valid-corner → spiral nearest-valid → the other model → grid
+   min. Features fully outside the grids are kept in the data but not rendered.
+   The 600×600 m bridge window grids (`*_friedenauer_bruecke.*`) remain for the
+   offline mask/CNN pipeline and tests.
 6. **Deduplication.** Some OSM ways map the *same* polygon twice (e.g. a residential
    area as two ways sharing 87/88 nodes, or a traffic island with the exact ring of the
    road). `dedupeAreas` drops an area polygon whose outer ring shares ≥ 90 % of its
-   points (min 8) with an already-kept ring — 17 of 525 areas — so coincident polygons
-   no longer z-fight/double at ground level. Bridge polygons are never dropped.
+   points (min 8) with an already-kept ring — 69 of 1622 area polygons in the whole
+   scene — so coincident polygons no longer z-fight/double at ground level. Bridge
+   polygons are never dropped.
 7. **Viewer.** Static page (no build step), three.js vendored locally.
    **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
    defaults: left-drag orbits/rotates around the target, right-drag pans,
@@ -336,8 +345,10 @@ python3 tools/harmonize_ground.py     # canyon-centerline fill of the under-brid
    runtime; polygons/lines and rasters are combined in the browser.
 9. **Performance.** Elevation scans that aggregate grid cells per polygon
    (bridge deck medians, per-area inset DOM medians) are limited to the
-   polygon's bounding box instead of the full 600×600 m grid: ~35 s → ~0.6 s
-   for all 524 areas in the browser (measured with node).
+   polygon's bounding box instead of the full grid: ~35 s → ~0.6 s
+   for all areas in the browser (measured with node). The terrain and ground
+   meshes are decimated to every 2nd cell when the grid exceeds 1 M cells
+   (the 3443×2080 region grids), keeping the meshes at ~1.8 M vertices.
 
 ## Layout
 

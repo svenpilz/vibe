@@ -387,7 +387,7 @@ class TestSampler(unittest.TestCase):
         deduped = hf.dedupe_areas(self.osm)
         areas = [f for f in deduped['features']
                  if 'area:highway' in f['properties'] or f['properties'].get('man_made') == 'bridge']
-        self.assertEqual(len(areas), 401, '414 areas minus 13 coincident duplicates')
+        self.assertEqual(len(areas), 1553, 'area:highway/bridge polygons after dedupe (whole scene incl. S Schoeneberg)')
         ids = {f['properties'].get('osm_id') for f in areas}
         self.assertNotIn(1116377512, ids, 'known duplicate area must be dropped')
         self.assertIn(1114964719, ids)

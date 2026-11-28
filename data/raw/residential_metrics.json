@@ -49,16 +49,16 @@
     }
   },
   "buildings": {
-    "cells": 89286,
+    "cells": 89461,
     "masked_fraction": 0.0003,
     "unmasked_diff_dom_minus_dgm": {
-      "n": 89260,
-      "median": 18.4,
+      "n": 89435,
+      "median": 18.39,
       "p90": 20.81,
       "p95": 21.44,
       "p99": 22.63,
       "max": 30.14
     },
-    "frac_diff_gt_3m": 0.9809
+    "frac_diff_gt_3m": 0.981
   }
 }

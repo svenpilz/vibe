@@ -62,7 +62,7 @@ def building_polys():
     polys = []
     for w in root.findall('way'):
         tags = {t.get('k'): t.get('v') for t in w.findall('tag')}
-        if 'building' not in tags:
+        if 'building' not in tags and 'building:part' not in tags:
             continue
         coords = []
         for nd in w.findall('nd'):

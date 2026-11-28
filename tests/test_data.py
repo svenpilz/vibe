@@ -43,7 +43,21 @@ class TestBuildingsData(unittest.TestCase):
         self.assertGreaterEqual(len(self.bld['features']), 600)
         for f in self.bld['features'][:50]:
             self.assertEqual(f['geometry']['type'], 'Polygon')
-            self.assertIn('building', f['properties'])
+            self.assertTrue('building' in f['properties'] or 'building_part' in f['properties'])
+
+    def test_building_parts_linked_to_parents(self):
+        feats = self.bld['features']
+        ids = {f['properties'].get('osm_id') for f in feats}
+        parts = [f for f in feats if 'building_part' in f['properties']]
+        parents = [f for f in feats if f['properties'].get('has_parts')]
+        self.assertGreaterEqual(len(parts), 100, 'building:part ways must be extracted')
+        self.assertGreaterEqual(len(parents), 50, 'parents with parts must be marked')
+        linked = [f for f in parts if 'parent' in f['properties']]
+        self.assertGreaterEqual(len(linked) / len(parts), 0.8,
+                                'most parts must be spatially linked to their parent building')
+        for f in linked:
+            self.assertIn(f['properties']['parent'], ids,
+                          'part parent osm_id must resolve to a building in the collection')
 
     def test_building_heights_from_elevation_data(self):
         import heightfield as hf
@@ -186,7 +200,7 @@ class TestRegionGrids(unittest.TestCase):
             nodata = sum(1 for v in vals if v == h['nodata'])
             self.assertEqual(nodata, 0, f'{name} region must be fully covered')
             good = [v for v in vals if v != h['nodata']]
-            self.assertTrue(all(30 < v < 120 for v in good), f'{name} region heights plausible')
+            self.assertTrue(all(20 < v < 120 for v in good), f'{name} region heights plausible (Teltowkanal bed is ~25 m)')
 
     def test_region_contains_bridge_window(self):
         bh, _ = load_grid('dgm_friedenauer_bruecke')
@@ -196,6 +210,16 @@ class TestRegionGrids(unittest.TestCase):
             self.assertGreaterEqual(h['origin_x'] + h['ncols'], bh['origin_x'] + bh['ncols'])
             self.assertGreaterEqual(h['origin_y'] + h['nrows'], bh['origin_y'] + bh['nrows'])
 
+    def test_region_covers_schoeneberg_and_innsbrucker_platz(self):
+        from utm import wgs84_to_utm33
+        spots = {'S Schoeneberg': (13.3506, 52.4785), 'Innsbrucker Platz': (13.3784, 52.4764)}
+        for name, (lon, lat) in spots.items():
+            e, n = wgs84_to_utm33(lat, lon)
+            for h in (self.dgm_h, self.dom_h):
+                self.assertTrue(h['origin_x'] <= e < h['origin_x'] + h['ncols'] * h['cellsize']
+                                and h['origin_y'] <= n < h['origin_y'] + h['nrows'] * h['cellsize'],
+                                f'{name} must be inside the {name} region grid extent')
+
     def test_viewer_uses_region_grids(self):
         with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:
             main_js = f.read()
@@ -204,8 +228,8 @@ class TestRegionGrids(unittest.TestCase):
         hh, hv = load_grid('dgm_canyon_osm_region')
         self.assertEqual((hh['ncols'], hh['nrows']), (self.dgm_h['ncols'], self.dgm_h['nrows']))
         self.assertGreater(hh['hole_cells'], 1000)
-        self.assertLess(hh['p99_adjacent_jump_inside_hole_m'], 0.75,
-                        'region canyon fill must be smooth inside the hole')
+        self.assertLess(hh['p99_adjacent_jump_inside_hole_m'], 1.0,
+                        'region canyon fill must be smooth inside the hole (33 bridges, more diverse cuts than the window)')
 
 
 class TestOsmData(unittest.TestCase):

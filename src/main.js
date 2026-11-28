@@ -18,7 +18,7 @@ document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xdfe4ea);
-const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 5000);
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 9000);
 camera.position.set(-260, 220, -320);
 
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -112,33 +112,37 @@ function buildTerrain(name) {
   const nc = h.ncols;
   const nr = h.nrows;
   const cs = h.cellsize;
-  const positions = new Float32Array(nc * nr * 3);
-  const colors = new Float32Array(nc * nr * 3);
+  const step = nc * nr > 1000000 ? 2 : 1; // coarser mesh over the big region grid
+  const snc = Math.ceil(nc / step);
+  const snr = Math.ceil(nr / step);
+  const positions = new Float32Array(snc * snr * 3);
+  const colors = new Float32Array(snc * snr * 3);
   const index = [];
   const lut = state.heightColors ? luts[name] : null;
-  for (let row = 0; row < nr; row++) {
-    for (let col = 0; col < nc; col++) {
+  for (let row = 0, sr = 0; row < nr; row += step, sr++) {
+    for (let col = 0, sc = 0; col < nc; col += step, sc++) {
       const i = row * nc + col;
+      const si = sr * snc + sc;
       const e = h.origin_x + (col + 0.5) * cs;
       const n = h.origin_y + (row + 0.5) * cs;
       const v = vals[i];
-      positions[i * 3] = e - ORIGIN[0];
-      positions[i * 3 + 1] = v === h.nodata ? 0 : v;
-      positions[i * 3 + 2] = ORIGIN[1] - n;
+      positions[si * 3] = e - ORIGIN[0];
+      positions[si * 3 + 1] = v === h.nodata ? 0 : v;
+      positions[si * 3 + 2] = ORIGIN[1] - n;
       let c = [0.35, 0.38, 0.42];
       if (lut) {
         const cc = lut(v === h.nodata ? 0 : v);
         c = [cc[0] / 255, cc[1] / 255, cc[2] / 255];
       }
-      colors[i * 3] = c[0];
-      colors[i * 3 + 1] = c[1];
-      colors[i * 3 + 2] = c[2];
+      colors[si * 3] = c[0];
+      colors[si * 3 + 1] = c[1];
+      colors[si * 3 + 2] = c[2];
     }
   }
-  for (let row = 0; row < nr - 1; row++) {
-    for (let col = 0; col < nc - 1; col++) {
-      const a = row * nc + col;
-      index.push(a, a + 1, a + nc, a + 1, a + nc + 1, a + nc);
+  for (let sr = 0; sr < snr - 1; sr++) {
+    for (let sc = 0; sc < snc - 1; sc++) {
+      const a = sr * snc + sc;
+      index.push(a, a + 1, a + snc, a + 1, a + snc + 1, a + snc);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -337,9 +341,9 @@ function wireUi() {
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
     assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmH);
     // virtual placeholder ground (grass) with building holes; base = canyon-filled
-    // DGM (bridge hole Laplace-filled, so no DGM artifacts under the bridge) in
-    // min() with the filtered DOM + 3x3 min filter, always >= GROUND_OFFSET
-    // below every OSM feature -> no z-fighting
+    // DGM (bridge hole filled along the cut centerline, so no DGM artifacts under
+    // the bridge) in min() with the filtered DOM + 3x3 min filter, always >=
+    // GROUND_OFFSET below every OSM feature -> no z-fighting
     const inGrid = (ring) => {
       const [cx, cz] = polygonCentroid(ring);
       const e = cx + ORIGIN[0], n = ORIGIN[1] - cz;
@@ -349,7 +353,13 @@ function wireUi() {
     const bldFeats = bldData.features
       .map((f) => [f, projectRing(ringsOf(f)[0])])
       .filter(([, ring]) => inGrid(ring));
-    const bldRings = bldFeats.map(([, ring]) => ring);
+    // buildings with building:parts are rendered as one prism per part (each
+    // with its own DOM roof height); the parent footprint is then covered by the
+    // part cutouts. Plain buildings get one prism + one cutout.
+    const isPart = ([f]) => !!f.properties.building_part;
+    const hasParts = ([f]) => !!f.properties.has_parts;
+    const renderFeats = bldFeats.filter((bf) => isPart(bf) || !hasParts(bf));
+    const bldRings = renderFeats.map(([, ring]) => ring);
     const bmask = rasterizePolysMask(dom.header, bldRings);
     groundMesh = new THREE.Mesh(
       buildGroundMesh(grids.dgmH, grids.domf, bmask),
@@ -359,7 +369,7 @@ function wireUi() {
     scene.add(groundMesh);
     // extruded OSM buildings, roof height from the DOM elevation data on the footprint
     const bldMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-    for (const [, ring] of bldFeats) {
+    for (const [, ring] of renderFeats) {
       const [cx, cz] = polygonCentroid(ring);
       const roof = areaInsetDomMedian(samplers.dom, dom, ring, 2.0, maskFn)
         ?? domWindowMedian(samplers.dom, cx + ORIGIN[0], ORIGIN[1] - cz, 2, maskFn);

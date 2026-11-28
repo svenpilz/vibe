@@ -28,7 +28,7 @@
     "fn": 0,
     "accuracy": 1.0
   },
-  "masked_cells": 113161,
+  "masked_cells": 112972,
   "elevated_cells": 221635,
   "note": "1 = predicted object bump; 0 = kept. OR with the geometric mask; protected surfaces (bridges/layer=1/elevated areas/buildings/ramp lines) never masked.",
   "ncols": 600,

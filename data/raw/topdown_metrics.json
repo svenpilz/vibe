@@ -1,13 +1,25 @@
 {
   "view": "top-down, DOM surface, all OSM elements overlaid",
-  "dom_masked_cells": 118887,
-  "elements": 1673,
-  "vertices_total": 13639,
-  "vertices_on_structure": 714,
+  "dom_masked_cells": 118693,
+  "elements": 10024,
+  "vertices_total": 67769,
+  "vertices_on_structure": 5142,
   "visibility_tol_m": 1.0,
-  "on_structure_vertices_buried_below_robust_dom": 0,
+  "on_structure_vertices_buried_below_robust_dom": 1,
   "on_structure_buried_unclamped": 0,
   "note": "buried includes clamped outliers and deck-snapped (layer=1/bridge inside bridge mask, intentional flat deck); unclamped counts only the rest",
-  "violations": [],
+  "violations": [
+    {
+      "osm_id": 376817701,
+      "kind": "area",
+      "e": 386782.3,
+      "n": 5815488.8,
+      "height": 48.77,
+      "dom_window_med": 51.42,
+      "dom_raw": 53.96,
+      "clamped_outlier": false,
+      "deck_snapped": true
+    }
+  ],
   "overlay": "topdown_dom_overlay.png"
 }

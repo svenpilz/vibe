@@ -1,22 +1,26 @@
 {
   "label": "ATKIS DGM1 (Digitales Gelaendemodell, 1 m) - whole OSM data region",
   "crs": "EPSG:25833 (ETRS89 / UTM zone 33N)",
-  "origin_x": 386736,
-  "origin_y": 5813908,
+  "origin_x": 386610,
+  "origin_y": 5813713,
   "cellsize": 1.0,
-  "ncols": 1051,
-  "nrows": 770,
+  "ncols": 3443,
+  "nrows": 2080,
   "nodata": -9999.0,
   "value_convention": "float32 little-endian, row-major, row 0 = southernmost; cell (col,row) value is the height at pixel center (origin_x + col + 0.5, origin_y + row + 0.5), meters above DHHN2016",
   "osm_bbox_wgs84": [
-    13.3328,
-    52.4638,
-    13.348,
-    52.4705
+    13.331,
+    52.4625,
+    13.381,
+    52.4805
   ],
   "source_tiles": [
+    "DGM1_390_5814.zip",
     "DGM1_386_5812.zip",
-    "DGM1_386_5814.zip"
+    "DGM1_386_5814.zip",
+    "DGM1_390_5812.zip",
+    "DGM1_388_5812.zip",
+    "DGM1_388_5814.zip"
   ],
   "source_feed": "https://gdi.berlin.de/data/dgm1/atom/0.atom",
   "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2.0), (c) Geoportal Berlin"

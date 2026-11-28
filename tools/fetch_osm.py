@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -15,9 +16,9 @@ BRIDGE_LAT = 52.467178
 BRIDGE_LON = 13.337387
 BRIDGE_OSM_WAY = '396510718'
 
-# covers the full 600x600 m raster window (lon 13.33308..13.34170, lat 52.46442..52.46994)
-# with margin, so building footprints at the west edge are included in the raw XML
-BBOX = (13.3328, 52.4638, 13.348, 52.4705)
+# covers the 600x600 m raster window around the bridge plus S Schoeneberg and
+# Innsbrucker Platz to the north/east (scene extent = the region height grids)
+BBOX = (13.331, 52.4625, 13.381, 52.4805)
 
 UA = {'User-Agent': 'vibe-heightfield-osm3d/1.0 (OSM 3D visualizer; local research project)'}
 
@@ -35,10 +36,39 @@ def wanted_object(tags):
     return tags.get('highway') == 'street_lamp' or tags.get('natural') in ('tree', 'tree_row')
 
 
-def fetch_bbox(bbox):
+def fetch_bbox(bbox, depth=0):
     minlon, minlat, maxlon, maxlat = bbox
     url = f'https://api.openstreetmap.org/api/0.6/map?bbox={minlon},{minlat},{maxlon},{maxlat}'
-    return http_get(url)
+    try:
+        return http_get(url)
+    except urllib.error.HTTPError as e:
+        # the map endpoint caps at 50000 nodes per bbox: split into 4 sub-bboxes
+        if e.code == 400 and depth < 5:
+            midlon = (minlon + maxlon) / 2
+            midlat = (minlat + maxlat) / 2
+            parts = [fetch_bbox(b, depth + 1) for b in (
+                (minlon, minlat, midlon, midlat), (midlon, minlat, maxlon, midlat),
+                (minlon, midlat, midlon, maxlat), (midlon, midlat, maxlon, maxlat))]
+            return merge_osm_xml(parts)
+        raise
+
+
+def merge_osm_xml(parts):
+    import xml.etree.ElementTree as ET
+    nodes, ways, rels = {}, {}, {}
+    for p in parts:
+        r = ET.fromstring(p)
+        for el in r:
+            if el.tag == 'node':
+                nodes[el.get('id')] = el
+            elif el.tag == 'way':
+                ways[el.get('id')] = el
+            elif el.tag == 'relation':
+                rels[el.get('id')] = el
+    root = ET.Element('osm', {'version': '0.6', 'generator': 'tiled fetch'})
+    for el in list(nodes.values()) + list(ways.values()) + list(rels.values()):
+        root.append(el)
+    return ET.tostring(root)
 
 
 def tags_of(el):
