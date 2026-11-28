@@ -357,7 +357,9 @@ function deckAt(x, z, bridgePolys, deckMed) {
   return undefined;
 }
 
-export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePolys, deckMed, maskFn = null) {
+export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePolys, deckMed, maskFn = null, dgmUbSampler = null) {
+  // dgmUbSampler: harmonic DGM used under the bridge footprint (the raw DGM is
+  // not robust there); features under the bridge sit on the filled ground
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
   // shared-vertex cache: OSM nodes shared by adjacent objects must render at the
@@ -389,7 +391,8 @@ export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePo
       // default elevation: the filtered DOM (objects masked back to DGM); under
       // the bridge footprint and for negative layers the DGM stays authoritative
       let h = dgm;
-      if (domfSampler) {
+      if (inBridgeMask(x, z, bridgePolys) && dgmUbSampler) h = dgmUbSampler(se, sn);
+      else if (domfSampler) {
         let neg = false;
         try { neg = props.layer !== undefined && props.layer !== null && parseFloat(props.layer) < 0; } catch (err) { neg = false; }
         if (!neg && !inBridgeMask(x, z, bridgePolys)) h = Math.max(domfSampler(se, sn), dgm);
@@ -590,54 +593,12 @@ export function rasterizePolysMask(h, polysLocal) {
   return mask;
 }
 
-export function dilateMask(mask, nc, nr, r) {
-  const out = new Uint8Array(mask);
-  for (let row = 0; row < nr; row++) {
-    for (let col = 0; col < nc; col++) {
-      if (!mask[row * nc + col]) continue;
-      for (let dr = -r; dr <= r; dr++) {
-        for (let dc = -r; dc <= r; dc++) {
-          const rr = row + dr, cc = col + dc;
-          if (rr >= 0 && rr < nr && cc >= 0 && cc < nc) out[rr * nc + cc] = 1;
-        }
-      }
-    }
-  }
-  return out;
-}
-
-export function rasterizePointsMask(h, ptsLocal, r) {
-  // Uint8 grid, 1 where a cell center lies within r of any point (road lines)
-  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
-  const mask = new Uint8Array(nc * nr);
-  const ox = h.origin_x - ORIGIN[0];
-  const oz = ORIGIN[1] - h.origin_y;
-  for (const [x, z] of ptsLocal) {
-    const col0 = Math.max(0, Math.floor((x - r - ox) / cs));
-    const col1 = Math.min(nc - 1, Math.ceil((x + r - ox) / cs));
-    const row0 = Math.max(0, Math.floor((oz - z - r) / cs - 0.5));
-    const row1 = Math.min(nr - 1, Math.ceil((oz - z + r) / cs - 0.5) + 1);
-    for (let row = row0; row <= row1; row++) {
-      const zz = oz - (row + 0.5) * cs;
-      for (let col = col0; col <= col1; col++) {
-        const xx = ox + (col + 0.5) * cs;
-        if ((xx - x) ** 2 + (zz - z) ** 2 <= r * r) mask[row * nc + col] = 1;
-      }
-    }
-  }
-  return mask;
-}
-
-export const GROUND_WIDE_R = 18; // wide min-filter radius in flatMask cells
-
-export function buildGroundMesh(dgmGrid, domfGrid, buildingMask, flatMask) {
-  // Virtual placeholder ground: per-cell min(DGM, filtered DOM) with a minimum
-  // filter, so under bridges it stays at the lowest-layer (DGM) level - not the
-  // deck. In flatMask cells (bridge footprint + layer-0 road features) the min
-  // runs over a 37x37 window restricted to flatMask cells (the road corridor),
-  // so a wide DGM dune under a road is flattened to the corridor floor and cannot
-  // poke through the road surface; 3x3 elsewhere. Always the lowest surface
-  // (GROUND_OFFSET below every feature).
+export function buildGroundMesh(dgmGrid, domfGrid, buildingMask) {
+  // Virtual placeholder ground: per-cell min(harmonic DGM, filtered DOM) with a
+  // 3x3 minimum filter, minus GROUND_OFFSET. The harmonic DGM has the
+  // bridge-occluded hole filled by a Laplace BVP, so under bridges the ground is
+  // smooth (no DGM dune artifacts) and stays at the lowest-layer level, not the
+  // deck. Always the lowest surface -> no occlusion, no z-fighting.
   const h = dgmGrid.header;
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
   const ox = h.origin_x - ORIGIN[0];
@@ -656,15 +617,11 @@ export function buildGroundMesh(dgmGrid, domfGrid, buildingMask, flatMask) {
   for (let row = 0; row < nr; row++) {
     for (let col = 0; col < nc; col++) {
       const i = row * nc + col;
-      const wide = flatMask && flatMask[i];
-      const r = wide ? GROUND_WIDE_R : 1;
       let m = g[i];
-      for (let dr = -r; dr <= r; dr++) {
-        for (let dc = -r; dc <= r; dc++) {
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
           const rr = row + dr, cc = col + dc;
-          if (rr < 0 || rr >= nr || cc < 0 || cc >= nc) continue;
-          if (wide && !flatMask[rr * nc + cc]) continue; // corridor-only min
-          if (g[rr * nc + cc] < m) m = g[rr * nc + cc];
+          if (rr >= 0 && rr < nr && cc >= 0 && cc < nc && g[rr * nc + cc] < m) m = g[rr * nc + cc];
         }
       }
       gMin[i] = m;

@@ -816,12 +816,14 @@ def _neg_layer(props):
 
 def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER,
                   poly=None, kind='line', area_dom_med=None, dom_mask=None, line_ramp=False,
-                  domf_grid=None, area_ramp=False, cache=None):
+                  domf_grid=None, area_ramp=False, cache=None, dgm_harmonic_grid=None):
     """Height for one vertex. If cache (a dict) is passed, results are keyed by
     the true vertex position + structure class, so OSM nodes shared by adjacent
     objects get identical heights and the rendering has no gaps/cracks at shared
     vertices (area polygons sample at an inset point, which would otherwise give
-    different heights on the two sides of a shared edge)."""
+    different heights on the two sides of a shared edge). dgm_harmonic_grid: the
+    DGM with the bridge-occluded hole Laplace-filled; used as the authoritative
+    ground under the bridge footprint (the raw DGM is not robust there)."""
     se, sn = (e, n)
     if poly is not None:
         se, sn = inset_sample_point(e, n, poly)
@@ -844,7 +846,11 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
     if not on:
         # default elevation: the filtered DOM (objects masked back to DGM); under
         # the bridge footprint and for negative layers the DGM stays authoritative
-        if domf_grid is not None and not _neg_layer(props) and not in_bridge_mask(e, n, bridge_polys, buffer_m):
+        # (the harmonic-filled DGM there, if given - raw DGM is not robust under
+        # bridges)
+        if in_bridge_mask(e, n, bridge_polys, buffer_m):
+            height = sample(dgm_harmonic_grid, se, sn) if dgm_harmonic_grid is not None else dgm
+        elif domf_grid is not None and not _neg_layer(props):
             height = max(sample(domf_grid, se, sn), dgm)
         else:
             height = dgm

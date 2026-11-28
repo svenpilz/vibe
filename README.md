@@ -84,6 +84,8 @@ hover readout lets you compare DGM/DOM per point.
 | `osm_buildings_friedenauer_bruecke.geojson` | 697 OSM building polygons (from the raw bbox XML, `tools/extract_buildings.py`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights |
 | `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
+| `dgm_harmonic_friedenauer_bruecke.json` + `.bin` | DGM1 with the bridge-occluded hole Laplace-filled (BVP, `tools/harmonize_ground.py`) — used for the ground layer and under-bridge features |
+| `dgm_osm_region.json` + `.bin`, `dom_osm_region.json` + `.bin` | DGM1/DOM1 for the **whole OSM data region** (1051×770 cells @ 1 m covering the OSM bbox, `tools/fetch_height_region.py`), 100% tile coverage |
 | `raw/` | Unfiltered OSM bbox XML, filtered OSM XML, Atom feed snapshots (provenance) |
 
 Sources and licenses:
@@ -94,8 +96,10 @@ Sources and licenses:
 Re-fetch everything (stdlib only):
 
 ```bash
-python3 tools/fetch_osm.py      # OSM API -> data/raw + data/*.geojson
-python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x600 grids -> data/*.bin/.json
+python3 tools/fetch_osm.py            # OSM API -> data/raw + data/*.geojson
+python3 tools/fetch_height.py         # GDI Atom feeds -> 2 km tiles -> cropped 600x600 grids -> data/*.bin/.json
+python3 tools/fetch_height_region.py  # same tiles, whole OSM region -> data/*_osm_region.{bin,json}
+python3 tools/harmonize_ground.py     # Laplace-fill the under-bridge hole -> data/dgm_harmonic_*
 ```
 
 ## DGM vs DOM
@@ -274,13 +278,14 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    **Virtual ground layer + extruded buildings** (checkbox *ground layer +
    extruded buildings*, on by default; hidden when a terrain radio view is
    active): a grass-green placeholder mesh over the whole window at per-cell
-   `min(DGM, filtered DOM)` with a minimum filter, minus 0.15 m — so under
-   bridges it stays at the **lowest-layer (DGM) level**, not the deck. The filter
-   window is 37×37 restricted to the *flat mask* cells — the bridge footprint
-   (+2 m) plus all **layer-0 (default-layer) road features** (area polygons rasterized
-   fully, lines as a 7 m buffer) — so a wide DGM dune under the bridge/motorway
-   (e.g. inside way/1281939632) is flattened to the corridor floor and cannot poke
-   through the road surface; 3×3 elsewhere (single-cell artifacts only). It is always the lowest surface
+   `min(harmonic DGM, filtered DOM)` with a 3×3 minimum filter, minus 0.15 m. The
+   **harmonic DGM** (`data/dgm_harmonic_friedenauer_bruecke.*`,
+   `tools/harmonize_ground.py`) has all bridge-occluded cells cut out and the hole
+   filled by solving the **Laplace boundary value problem** (Dirichlet boundary from
+   the surrounding DGM, direct sparse solve) — so under the bridge the ground is
+   smooth and artifact-free (no DGM dunes covering the motorway) and stays at the
+   lowest-layer level, not the deck. OSM features under the bridge footprint also
+   sample the harmonic DGM. It is always the lowest surface
    (OSM features sit ≥ 0.3 m above their assigned height), so it never occludes
    features and never z-fights. OSM building footprints
    (`data/osm_buildings_friedenauer_bruecke.geojson`, 697 ways from the raw bbox

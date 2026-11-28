@@ -275,8 +275,8 @@ function wireUi() {
       loadJson('data/raw/dom_height_lut.json'),
       loadJson('data/raw/dgm_height_lut.json'),
     ]);
-    grids = { dgm, dom };
-    samplers = { dgm: makeSampler(dgm), dom: makeSampler(dom) };
+    grids = { dgm, dgmH, dom };
+    samplers = { dgm: makeSampler(dgm), dgmH: makeSampler(dgmH), dom: makeSampler(dom) };
     luts = { dom: makeLut(lutDom), dgm: makeLut(lutDgm) };
     osm = osmData;
     renderFeatures = dedupeAreas(osm.features);
@@ -321,10 +321,11 @@ function wireUi() {
     luts.domt = luts.dom;
     bridgePolys = buildBridgePolys(osm);
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
-    assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn);
-    // virtual placeholder ground (grass) with building holes; under bridges it
-    // stays at the lowest-layer level (min(DGM, filtered DOM) + 3x3 min filter),
-    // always >= GROUND_OFFSET below every OSM feature -> no z-fighting
+    assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmH);
+    // virtual placeholder ground (grass) with building holes; base = harmonic
+    // DGM (bridge hole Laplace-filled, so no DGM artifacts under the bridge) in
+    // min() with the filtered DOM + 3x3 min filter, always >= GROUND_OFFSET
+    // below every OSM feature -> no z-fighting
     const inGrid = (ring) => {
       const [cx, cz] = polygonCentroid(ring);
       const e = cx + ORIGIN[0], n = ORIGIN[1] - cz;
@@ -336,38 +337,8 @@ function wireUi() {
       .filter(([, ring]) => inGrid(ring));
     const bldRings = bldFeats.map(([, ring]) => ring);
     const bmask = rasterizePolysMask(dom.header, bldRings);
-    // wide-min-filter mask: bridge footprint (+2 m) plus all layer-0 (default
-    // layer) road lines/areas - there a DGM dune must not rise over the road
-    const bridgeMask = dilateMask(rasterizePolysMask(dom.header, bridgePolys),
-                                  dom.header.ncols, dom.header.nrows, 2);
-    const lowMask = new Uint8Array(dom.header.ncols * dom.header.nrows);
-    for (const f of renderFeatures) {
-      const p = f.properties;
-      if (p.layer !== undefined && String(p.layer) !== '0') continue;
-      if (!p.highway && !p['area:highway']) continue;
-      if (f.geometry.type === 'LineString') {
-        const pts = projectRing(f.geometry.coordinates);
-        const dense = [];
-        for (let i = 0; i < pts.length - 1; i++) {
-          const [x0, z0] = pts[i];
-          const [x1, z1] = pts[i + 1];
-          const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2));
-          for (let s = 0; s < steps; s++) dense.push([x0 + (x1 - x0) * s / steps, z0 + (z1 - z0) * s / steps]);
-        }
-        dense.push(pts[pts.length - 1]);
-        const m = rasterizePointsMask(dom.header, dense, 7); // >= half the widest road
-        for (let i = 0; i < lowMask.length; i++) lowMask[i] |= m[i];
-      } else {
-        for (const ringWgs of ringsOf(f)) {
-          const m = rasterizePolysMask(dom.header, [projectRing(ringWgs)]); // full area, not just edges
-          for (let i = 0; i < lowMask.length; i++) lowMask[i] |= m[i];
-        }
-      }
-    }
-    const flatMask = new Uint8Array(dom.header.ncols * dom.header.nrows);
-    for (let i = 0; i < flatMask.length; i++) flatMask[i] = bridgeMask[i] || lowMask[i] ? 1 : 0;
     groundMesh = new THREE.Mesh(
-      buildGroundMesh(grids.dgm, grids.domf, bmask, flatMask),
+      buildGroundMesh(grids.dgmH, grids.domf, bmask),
       new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     );
     groundMesh.renderOrder = 1;

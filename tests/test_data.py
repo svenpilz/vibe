@@ -94,6 +94,108 @@ class TestBuildingsData(unittest.TestCase):
                                 'elevation-derived building heights must be plausible vs OSM building:levels (dh in [levels*3, levels*3+8])')
 
 
+class TestHarmonicGround(unittest.TestCase):
+    """DGM with the bridge-occluded hole harmonically filled (Laplace BVP):
+    tools/harmonize_ground.py -> data/dgm_harmonic_friedenauer_bruecke.*"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.h, cls.u = load_grid('dgm_harmonic_friedenauer_bruecke')
+        cls.raw_h, cls.raw = load_grid('dgm_friedenauer_bruecke')
+
+    def test_header_matches_dgm(self):
+        for k in ('ncols', 'nrows', 'cellsize', 'origin_x', 'origin_y', 'nodata', 'crs'):
+            self.assertEqual(self.h[k], self.raw_h[k], f'harmonic grid header mismatch on {k}')
+        self.assertLess(self.h['max_laplace_residual_in_hole'], 1e-6,
+                        'Laplace residual inside the filled hole must be ~0')
+
+    def test_hole_filled_and_smooth(self):
+        import heightfield as hf
+        osm = hf.dedupe_areas(hf.load_osm())
+        bridges = hf.bridge_polygons(osm)
+        h = self.h
+        nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+        hole = 0
+        jumps = []
+        for row in range(nr):
+            for col in range(nc):
+                e = h['origin_x'] + (col + 0.5) * cs
+                n = h['origin_y'] + (row + 0.5) * cs
+                if not any(hf.point_in_poly(e, n, p) for p in bridges):
+                    continue
+                i = row * nc + col
+                self.assertNotEqual(self.u[i], h['nodata'], 'hole cell must be filled (no nodata)')
+                hole += 1
+                for dr, dc in ((1, 0), (0, 1)):
+                    rr, cc = row + dr, col + dc
+                    if 0 <= rr < nr and 0 <= cc < nc:
+                        ee = h['origin_x'] + (cc + 0.5) * cs
+                        nn = h['origin_y'] + (rr + 0.5) * cs
+                        if any(hf.point_in_poly(ee, nn, p) for p in bridges):
+                            # smoothness INSIDE the filled hole only (the raw DGM
+                            # just outside the boundary carries the artifact edge)
+                            jumps.append(abs(self.u[i] - self.u[rr * nc + cc]))
+        self.assertGreater(hole, 1000, 'bridge hole must cover many cells')
+        jumps.sort()
+        p99 = jumps[int(0.99 * (len(jumps) - 1))]
+        self.assertLess(p99, 0.75, 'filled ground must be smooth (no dunes) under the bridge')
+        self.assertLess(jumps[-1], 2.0, 'no large jump even next to the rough boundary')
+
+    def test_under_bridge_uses_harmonic(self):
+        import heightfield as hf
+        h, u = self.h, self.u
+        raw_h, raw = self.raw_h, self.raw
+        osm = hf.dedupe_areas(hf.load_osm())
+        bridges = hf.bridge_polygons(osm)
+        deck_med = hf.deck_medians(hf.load_grid('dom_friedenauer_bruecke'), bridges)
+        be, bn = hf.BRIDGE_E, hf.BRIDGE_N
+        a = hf.assign_height((raw_h, raw), hf.load_grid('dom_friedenauer_bruecke'), be, bn, {},
+                             bridges, deck_med, dgm_harmonic_grid=(h, u))
+        self.assertFalse(a['on_bridge'])
+        self.assertAlmostEqual(a['height'], hf.sample((h, u), be, bn), places=3,
+                               msg='under the bridge the harmonic-filled DGM is authoritative')
+
+
+class TestRegionGrids(unittest.TestCase):
+    """DGM/DOM for the whole OSM data region: tools/fetch_height_region.py ->
+    data/{dgm,dom}_osm_region.{bin,json}."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dgm_h, cls.dgm = load_grid('dgm_osm_region')
+        cls.dom_h, cls.dom = load_grid('dom_osm_region')
+
+    def test_region_covers_osm_bbox(self):
+        from utm import wgs84_to_utm33
+        from fetch_osm import BBOX
+        minlon, minlat, maxlon, maxlat = BBOX
+        pts = [wgs84_to_utm33(lat, lon) for lon in (minlon, maxlon) for lat in (minlat, maxlat)]
+        for h in (self.dgm_h, self.dom_h):
+            self.assertEqual(h['cellsize'], 1.0)
+            self.assertIn('25833', h['crs'])
+            self.assertLessEqual(h['origin_x'], min(p[0] for p in pts))
+            self.assertLessEqual(h['origin_y'], min(p[1] for p in pts))
+            self.assertGreaterEqual(h['origin_x'] + h['ncols'], max(p[0] for p in pts))
+            self.assertGreaterEqual(h['origin_y'] + h['nrows'], max(p[1] for p in pts))
+            # bigger than the 600x600 bridge window
+            self.assertGreater(h['ncols'] * h['nrows'], 600 * 600)
+
+    def test_region_fully_covered_and_plausible(self):
+        for name, h, vals in (('dgm', self.dgm_h, self.dgm), ('dom', self.dom_h, self.dom)):
+            nodata = sum(1 for v in vals if v == h['nodata'])
+            self.assertEqual(nodata, 0, f'{name} region must be fully covered')
+            good = [v for v in vals if v != h['nodata']]
+            self.assertTrue(all(30 < v < 120 for v in good), f'{name} region heights plausible')
+
+    def test_region_contains_bridge_window(self):
+        bh, _ = load_grid('dgm_friedenauer_bruecke')
+        for h in (self.dgm_h, self.dom_h):
+            self.assertLessEqual(h['origin_x'], bh['origin_x'])
+            self.assertLessEqual(h['origin_y'], bh['origin_y'])
+            self.assertGreaterEqual(h['origin_x'] + h['ncols'], bh['origin_x'] + bh['ncols'])
+            self.assertGreaterEqual(h['origin_y'] + h['nrows'], bh['origin_y'] + bh['nrows'])
+
+
 class TestOsmData(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
