@@ -73,6 +73,7 @@ const dropped = osm.features.length - renderFeatures.length;
 let nArea = 0, nLine = 0, nBridge = 0, nRail = 0; const errors = []; const boxes = [];
 for (const f of renderFeatures) {
   const p = f.properties;
+  if (!osm3d.renderable(p)) continue; // no tunnels, no private ways
   const isArea = 'area:highway' in p || p['man_made'] === 'bridge' || ('railway' in p && f.geometry.type === 'Polygon');
   const isLine = ('highway' in p || 'railway' in p) && f.geometry.type === 'LineString';
   if (!isArea && !isLine) continue;
@@ -174,8 +175,18 @@ const bridge = boxes.filter(b => b.cls === 'bridge');
 const areaSpans = boxes.filter(b => b.area).map(b => b.span);
 const fail = [...fail0];
 if (errors.length) fail.push(`build errors: ${errors.join('; ')}`);
-const expectedAreas = renderFeatures.filter(f => 'area:highway' in f.properties || f.properties['man_made'] === 'bridge'
-  || ('railway' in f.properties && f.geometry.type === 'Polygon')).length;
+const expectedAreas = renderFeatures.filter(f => osm3d.renderable(f.properties)
+  && ('area:highway' in f.properties || f.properties['man_made'] === 'bridge'
+  || ('railway' in f.properties && f.geometry.type === 'Polygon'))).length;
+// tunnels / private ways exist in the data but must not be rendered
+const nTunnel = renderFeatures.filter(f => f.properties.tunnel && f.properties.tunnel !== 'no').length;
+const nPrivate = renderFeatures.filter(f => f.properties.access === 'private').length;
+if (renderFeatures.some(f => osm3d.renderable(f.properties) && (f.properties.tunnel && f.properties.tunnel !== 'no' || f.properties.access === 'private'))) fail.push('renderable() must reject tunnels/private');
+if (!osm3d.renderable({ highway: 'residential' })) fail.push('renderable() must accept normal roads');
+// building roof fallback: DOM ground-level footprint -> building:levels heuristic
+if (osm3d.roofHeightWithFallback(45.2, 45.0, { 'building:levels': '4' }) !== 57.0) fail.push('levels fallback wrong');
+if (osm3d.roofHeightWithFallback(52.0, 45.0, { 'building:levels': '4' }) !== 52.0) fail.push('DOM roof must win when >= 3 m above base');
+if (osm3d.roofHeightWithFallback(null, 45.0, {}) !== 54.0) fail.push('default 3-level fallback wrong');
 if (nArea !== expectedAreas) fail.push(`areas ${nArea} != ${expectedAreas} after dedupe`);
 if (dropped < 10) fail.push(`dedupe dropped only ${dropped} coincident area polygons`);
 if (renderFeatures.some(f => f.properties.osm_id === 1115383773)) fail.push('known duplicate area 1115383773 not deduped');
@@ -228,7 +239,7 @@ if (Math.max(...areaSpans) < 50) fail.push(`area polygons not projected (max spa
 const motorwayAreas = boxes.filter(b => b.area && b.cls === 'motorway');
 if (!motorwayAreas.length) fail.push('no motorway area polygons');
 
-console.log(JSON.stringify({ areas: nArea, lines: nLine, railLines: nRail, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length,
+console.log(JSON.stringify({ areas: nArea, lines: nLine, railLines: nRail, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length, tunnelsSkipped: nTunnel, privateSkipped: nPrivate, tunnelsSkipped: nTunnel, privateSkipped: nPrivate,
   bridge, motorwayAreas: motorwayAreas.length, maxAreaSpan: Math.max(...areaSpans) }, null, 1));
 if (fail.length) {
   console.error('SMOKE FAIL:', fail.join(' | '));

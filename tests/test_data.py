@@ -109,7 +109,8 @@ class TestBuildingsData(unittest.TestCase):
 
 
 class TestCanyonGround(unittest.TestCase):
-    """DGM with the bridge-occluded hole filled along the cut/canyon centerline:
+    """DGM with the bridge-occluded hole filled rim-to-rim (cross-normal
+    interpolation per tangential bin, clipped by raw/local-min):
     tools/harmonize_ground.py -> data/dgm_canyon_friedenauer_bruecke.*"""
 
     @classmethod
@@ -155,6 +156,38 @@ class TestCanyonGround(unittest.TestCase):
         p99 = jumps[int(0.99 * (len(jumps) - 1))]
         self.assertLess(p99, 0.75, 'filled ground must be smooth (no dunes) under the bridge')
         self.assertLess(jumps[-1], 2.0, 'no large jump even next to the rough boundary')
+
+    def test_no_trench_under_bridge(self):
+        # rim-to-rim fill: the ground under the bridge polygon must be continuous
+        # with the surrounding ground, NOT cut down to distant low ground (canal)
+        import heightfield as hf
+        osm = hf.dedupe_areas(hf.load_osm())
+        f = [x for x in osm['features'] if x['properties'].get('osm_id') == 396510718][0]
+        poly = hf.project_ring(hf.geojson_rings(f)[0])
+        h = self.h
+        nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+        inside, rim = [], []
+        for row in range(nr):
+            for col in range(nc):
+                e = h['origin_x'] + (col + 0.5) * cs
+                n = h['origin_y'] + (row + 0.5) * cs
+                if hf.point_in_poly(e, n, poly):
+                    inside.append(self.u[row * nc + col])
+                elif abs(self.u[row * nc + col] - self.raw[row * nc + col]) < 1e-6:
+                    # unchanged cell adjacent to the polygon = rim
+                    for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        rr, cc = row + dr, col + dc
+                        if 0 <= rr < nr and 0 <= cc < nc:
+                            ee = h['origin_x'] + (cc + 0.5) * cs
+                            nn = h['origin_y'] + (rr + 0.5) * cs
+                            if hf.point_in_poly(ee, nn, poly):
+                                rim.append(self.raw[row * nc + col])
+                                break
+        self.assertGreater(len(inside), 1000)
+        self.assertGreater(len(rim), 100)
+        import statistics
+        self.assertLess(abs(statistics.mean(inside) - statistics.mean(rim)), 3.0,
+                        'filled ground under the bridge must match the rim level (no trench)')
 
     def test_under_bridge_uses_canyon(self):
         import heightfield as hf

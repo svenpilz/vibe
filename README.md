@@ -86,7 +86,7 @@ hover readout lets you compare DGM/DOM per point.
 | `osm_buildings_friedenauer_bruecke.geojson` | 4742 OSM building polygons from the raw bbox XML (`tools/extract_buildings.py`): plain `building` ways **plus 478 `building:part` ways** spatially linked to their parent building (136 parents marked `has_parts`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights; buildings with parts render as one prism per part |
 | `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
-| `dgm_canyon_friedenauer_bruecke.json` + `.bin` | DGM1 with the bridge-occluded hole filled along the cut/canyon centerline (`tools/harmonize_ground.py`; the raw DGM is broken under the bridge) — used for the ground layer and under-bridge features |
+| `dgm_canyon_friedenauer_bruecke.json` + `.bin` | DGM1 with the bridge-occluded hole filled **rim-to-rim** (`tools/harmonize_ground.py`; the raw DGM has dune artifacts under the bridge) — used for the ground layer and under-bridge features |
 | `dgm_osm_region.json` + `.bin`, `dom_osm_region.json` + `.bin` | DGM1/DOM1 for the **whole OSM data region** (3443×2080 cells @ 1 m, origin 386610/5813713, covering the OSM bbox incl. S Schöneberg + Innsbrucker Platz, `tools/fetch_height_region.py`), 100% tile coverage — the viewer renders from these region grids |
 | `dgm_canyon_osm_region.*`, `protected_mask_osm_region.*`, `vegetation_mask_osm_region.*`, `dom_tophat_mask_osm_region.*`, `dom_object_mask_osm_region.*`, `dom_cnn_height_osm_region.*`, `dom_train_target_osm_region.*` | the **whole filter/CNN pipeline run on the region grids** (tools called with the `region` arg): canyon-filled DGM, protected/vegetation/top-hat/learned masks, CNN filtered-DOM grid and training-target grid, all region-sized — so the filtered DOM (not the raw DGM) drives elevations over the whole scene |
 | `dgm_canyon_friedenauer_bruecke.*`, `protected_mask.*`, `vegetation_mask.*`, `dom_tophat_mask.*`, `dom_object_mask.*`, `dom_cnn_height.*`, `dom_train_target.*` | same pipeline on the 600×600 bridge window (kept for the offline tests/stress checks) |
@@ -103,7 +103,7 @@ Re-fetch everything (stdlib only):
 python3 tools/fetch_osm.py --refresh  # OSM API (tiled on the 50k-node cap) -> data/raw + data/*.geojson
 python3 tools/fetch_height.py         # GDI Atom feeds -> 2 km tiles -> cropped 600x600 grids -> data/*.bin/.json
 python3 tools/fetch_height_region.py  # same tiles, whole OSM region -> data/*_osm_region.{bin,json}
-python3 tools/harmonize_ground.py dgm_osm_region dgm_canyon_osm_region  # canyon-centerline fill -> data/dgm_canyon_osm_region_*
+python3 tools/harmonize_ground.py dgm_osm_region dgm_canyon_osm_region  # rim-to-rim under-bridge fill -> data/dgm_canyon_osm_region_*
 python3 tools/extract_buildings.py    # raw bbox XML -> data/osm_buildings_*.geojson (incl. building:part)
 # filter/CNN pipeline: default = 600x600 window, "region" = whole OSM region (what the viewer loads)
 python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.py region \
@@ -297,19 +297,26 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    to local **DGM** → a real 3D bridge over the cutting.
    **Virtual ground layer + extruded buildings** (checkbox *ground layer +
    extruded buildings*, on by default; hidden when a terrain radio view is
-   active): a grass-green placeholder mesh over the whole window at per-cell
-   `min(canyon-filled DGM, filtered DOM)` with a 3×3 minimum filter, minus 0.15 m. The
-   **canyon-filled DGM** (`data/dgm_canyon_friedenauer_bruecke.*` + region variant,
-   `tools/harmonize_ground.py`): the raw DGM is **broken under the bridge** (root
-   cause of the dunes), so all bridge-occluded cells are cut out and the hole is
-   filled along the **cut/canyon centerline** found in the DGM itself — per 1 m bin
-   along the bridge axis, the min of the 3×3-smoothed DGM over non-occluded cells,
-   linearly interpolated along the bridge. Under the bridge the ground is therefore
-   smooth and artifact-free (no DGM dunes covering the motorway) and stays at the
-   lowest-layer (canyon floor) level, not the deck. OSM features under the bridge
-   footprint also sample the canyon-filled DGM. It is always the lowest surface
-   (OSM features sit ≥ 0.3 m above their assigned height), so it never occludes
-   features and never z-fights. OSM building footprints
+   active): a grass-green placeholder mesh over the whole region at per-cell
+   `min(canyon-filled DGM, filtered DOM)` with a 3×3 minimum filter, minus 0.15 m.
+   The ground level uses the **DOM-filtered (CNN) elevation everywhere, except
+   under bridge footprints**, where the **canyon-filled (interpolated) DGM** is
+   used instead of the deck (the viewer overwrites the bridge-footprint cells of
+   the `domf` grid with the canyon DGM; same for the ground mesh). The
+   **canyon-filled DGM** (`data/dgm_canyon_*.` window + region variant,
+   `tools/harmonize_ground.py`): the raw DGM carries dune artifacts under bridges,
+   so every bridge-occluded cell is filled **rim-to-rim** — per 1 m tangential bin,
+   linearly interpolated across the hole (cross-normal) between the valid
+   non-occluded cells of the bin, then clipped by `min(raw cell, local near-bank
+   min profile)` so valid raw ground (e.g. a real cutting floor under the bridge)
+   is kept and only dune artifacts are flattened. The local profile uses only
+   bank cells within the polygon's cross-normal extent + 25 m, so distant low
+   ground (the Teltow canal ~1.3 km away) cannot cut a trench under the bridge
+   (guarded by `test_no_trench_under_bridge`). Under the bridge the ground is
+   therefore smooth, artifact-free and continuous with the rim — not the deck.
+   OSM features under the bridge footprint also sample the canyon-filled DGM. The
+   ground layer is always the lowest surface (OSM features sit ≥ 0.3 m above their
+   assigned height), so it never occludes features and never z-fights. OSM building footprints
    (`data/osm_buildings_friedenauer_bruecke.geojson`, 4742 ways from the raw bbox
    XML via `tools/extract_buildings.py`, incl. `building:part` ways) are **cut out**
    of the ground mesh (cell centers inside a footprint are dropped) and rendered
@@ -317,7 +324,11 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    object mask applied) — i.e. building heights come **from the elevation data,
    not from levels** — walls down to the local DGM. Buildings that have
    `building:part` ways render as **one prism per part** (each with its own DOM
-   roof height); the part footprints are cut out of the ground layer. Validated
+   roof height); the part footprints are cut out of the ground layer. If a
+   footprint maps to **ground level in the DOM** (< 3 m above the DGM base), the
+   building was built after the DOM was captured — then a heuristic height from
+   OSM `building:levels` (`levels×3 m`, else the `height` tag, else 3 levels =
+   9 m) is used instead (`roofHeightWithFallback` in `src/osm3d.js`). Validated
    against OSM `building:levels` (`levels×3 m` underestimates by ~5 m median
    since it misses roofs/attics; the DOM height is the measured value — see
    `test_building_heights_from_elevation_data`).
@@ -354,7 +365,9 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    see below), `domth` is the region-wide top-hat-filtered DOM, `domt` is the
    region-wide regression target grid `data/dom_train_target_osm_region.bin`
    (DGM + spike-cleaned DOM on protected surfaces).
-   OSM surfaces use an
+   **Tunnels and private ways are not rendered** (`renderable()` in
+   `src/osm3d.js`: skip `tunnel=*` except `no`, skip `access=private`; 225 tunnel
+   features in the current extract). OSM surfaces use an
    **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
    fake "shadow") with a procedural **asphalt texture** (world-anchored UVs,
    4 m repeat, high-contrast noise, multiplied with the per-class vertex

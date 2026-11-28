@@ -5,7 +5,7 @@ import {
   ORIGIN, projectRing, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
   buildGroundMesh, buildBuildingGeometry, rasterizePolysMask,
-  polygonCentroid, ringsOf,
+  polygonCentroid, ringsOf, renderable, roofHeightWithFallback, pointInPoly,
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
@@ -181,6 +181,7 @@ function rebuildOsm() {
   let nErrors = 0;
   for (const f of renderFeatures) {
     const p = f.properties;
+    if (!renderable(p)) continue; // no tunnels, no private ways
     const isArea = 'area:highway' in p || p['man_made'] === 'bridge' || ('railway' in p && f.geometry.type === 'Polygon');
     const isLine = ('highway' in p || 'railway' in p) && f.geometry.type === 'LineString';
     if (isArea && !state.showAreas) continue;
@@ -312,8 +313,27 @@ function wireUi() {
     // the CNN training-target grid all cover the full OSM region
     // (dgm/dom_osm_region), so the filtered DOM - not the raw DGM - drives
     // elevations everywhere, incl. S Schoeneberg and Innsbrucker Platz
-    samplers.domf = makeSampler(cnnHeight);
-    grids.domf = cnnHeight;
+    // DOM-filtered everywhere at ground level, EXCEPT under bridge footprints:
+    // there the canyon-filled (rim-interpolated) DGM is used instead of the deck
+    const domfGround = { header: dom.header, values: new Float32Array(cnnHeight.values) };
+    for (const poly of bridgePolys) {
+      const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
+      const c0 = Math.max(0, Math.floor((Math.min(...xs) + ORIGIN[0] - dom.header.origin_x) / dom.header.cellsize - 0.5));
+      const c1 = Math.min(dom.header.ncols - 1, Math.ceil((Math.max(...xs) + ORIGIN[0] - dom.header.origin_x) / dom.header.cellsize - 0.5));
+      const r0 = Math.max(0, Math.floor((ORIGIN[1] - Math.max(...zs) - dom.header.origin_y) / dom.header.cellsize - 0.5));
+      const r1 = Math.min(dom.header.nrows - 1, Math.ceil((ORIGIN[1] - Math.min(...zs) - dom.header.origin_y) / dom.header.cellsize - 0.5));
+      for (let row = r0; row <= r1; row++) {
+        const n = dom.header.origin_y + (row + 0.5) * dom.header.cellsize;
+        for (let col = c0; col <= c1; col++) {
+          const e = dom.header.origin_x + (col + 0.5) * dom.header.cellsize;
+          if (pointInPoly(e - ORIGIN[0], ORIGIN[1] - n, poly)) {
+            domfGround.values[row * dom.header.ncols + col] = dgmH.values[row * dom.header.ncols + col];
+          }
+        }
+      }
+    }
+    samplers.domf = makeSampler(domfGround);
+    grids.domf = domfGround;
     luts.domf = luts.dom;
     grids.domt = trainTarget;
     samplers.domt = makeSampler(grids.domt);
@@ -343,18 +363,21 @@ function wireUi() {
     const bldRings = renderFeats.map(([, ring]) => ring);
     const bmask = rasterizePolysMask(dom.header, bldRings);
     groundMesh = new THREE.Mesh(
-      buildGroundMesh(grids.dgmH, grids.domf, bmask),
+      buildGroundMesh(grids.dgmH, grids.domf, bmask),  // grids.domf already canyon-filled under bridges
       new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     );
     groundMesh.renderOrder = 1;
     scene.add(groundMesh);
     // extruded OSM buildings, roof height from the DOM elevation data on the footprint
     const bldMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-    for (const [, ring] of renderFeats) {
+    for (const [f, ring] of renderFeats) {
       const [cx, cz] = polygonCentroid(ring);
-      const roof = areaInsetDomMedian(samplers.dom, dom, ring, 2.0, maskFn)
+      const domRoof = areaInsetDomMedian(samplers.dom, dom, ring, 2.0, maskFn)
         ?? domWindowMedian(samplers.dom, cx + ORIGIN[0], ORIGIN[1] - cz, 2, maskFn);
       const base = samplers.dgm(cx + ORIGIN[0], ORIGIN[1] - cz);
+      // DOM roof height, or the building:levels heuristic if the footprint maps
+      // to ground level in the DOM (building newer than the DOM capture)
+      const roof = roofHeightWithFallback(domRoof, base, f.properties);
       for (const g of buildBuildingGeometry(ring, roof, base)) {
         const m = new THREE.Mesh(g, bldMat);
         m.renderOrder = 4;

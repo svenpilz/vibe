@@ -47,6 +47,31 @@ export function projectRing(ringWgs84) {
   });
 }
 
+// tunnels and private ways are not rendered
+export function renderable(props) {
+  if (props.tunnel && props.tunnel !== 'no') return false;
+  if (props.access === 'private') return false;
+  return true;
+}
+
+// roof height for an extruded building: the DOM median on the footprint, unless
+// the building maps to ground level there (domRoof - base < MIN_ROOF_M) - then it
+// was built after the DOM was captured and we fall back to a heuristic height
+// from OSM building:levels (levels x 3 m; height tag; default 3 levels)
+export const MIN_ROOF_M = 3.0;
+export function roofHeightWithFallback(domRoof, base, props) {
+  if (domRoof !== null && domRoof !== undefined && domRoof - base >= MIN_ROOF_M) return domRoof;
+  let h = null;
+  const lv = parseFloat(props['building:levels']);
+  if (Number.isFinite(lv) && lv > 0) h = lv * 3.0;
+  if (h === null) {
+    const hh = parseFloat(props.height);
+    if (Number.isFinite(hh) && hh > 0) h = hh;
+  }
+  if (h === null) h = 9.0;
+  return base + h;
+}
+
 export function ringsOf(feature) {
   const g = feature.geometry;
   if (g.type === 'Polygon') return [g.coordinates[0]];
