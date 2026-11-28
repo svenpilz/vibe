@@ -735,6 +735,50 @@ class TestSampler(unittest.TestCase):
         self.assertEqual(local_spikes(cells, fv), 0,
                          'way/1225735844: embankment surface kept, object spikes filtered')
 
+    def test_ramp_area_polygons(self):
+        """area:highway polygons of vehicular roads touching the bridge (motorway
+        links/ramps/embankments) get the same ramp rule as their centerlines:
+        lifted to the polygon's inset-median DOM instead of staying flat at the
+        DGM. Ground-level areas far from the bridge stay exactly at the DGM."""
+        mask = hf.combined_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
+        domf = hf.domf_grid(self.dom, self.dgm, self.osm, mask)
+
+        def area_feature(wid):
+            f = next(f for f in self.osm['features'] if f['properties'].get('osm_id') == wid)
+            return f, hf.project_ring(hf.geojson_rings(f)[0])
+
+        deck_max = max(m for m in self.deck_med if m is not None)
+        for wid in (1225735844, 1281760557):
+            f, poly = area_feature(wid)
+            props = f['properties']
+            self.assertIn(props.get('area:highway'), hf.VEHICULAR)
+            self.assertTrue(hf.area_is_ramp(poly, props, self.dgm, self.dom, self.bridges, dom_mask=mask),
+                            f'way/{wid} area polygon must be classified as ramp')
+            amed = hf.area_inset_dom_median(self.dom, poly, mask=mask)
+            self.assertIsNotNone(amed)
+            lifts = []
+            for e, n in poly:
+                a = hf.assign_height(self.dgm, self.dom, e, n, props, self.bridges, self.deck_med,
+                                     poly=poly, kind='area', area_dom_med=amed, dom_mask=mask,
+                                     area_ramp=True, domf_grid=domf)
+                self.assertTrue(a['on_bridge'], f'way/{wid}: ramp area vertex must be on-structure')
+                self.assertLessEqual(a['height'], deck_max + hf.DECK_CLAMP + 1e-6)
+                lifts.append(a['height'] - a['dgm'])
+            lifts.sort()
+            self.assertGreaterEqual(lifts[len(lifts) // 2], 1.0,
+                                    f'way/{wid}: ramp area polygon must be elevated above the DGM like its centerline')
+
+        f, poly = area_feature(1116382305)
+        props = f['properties']
+        self.assertEqual(props.get('area:highway'), 'residential')
+        self.assertFalse(hf.area_is_ramp(poly, props, self.dgm, self.dom, self.bridges, dom_mask=mask),
+                         'residential area far from the bridge must not be a ramp')
+        for e, n in poly:
+            a = hf.assign_height(self.dgm, self.dom, e, n, props, self.bridges, self.deck_med,
+                                 poly=poly, kind='area', dom_mask=mask, domf_grid=domf)
+            self.assertAlmostEqual(a['height'], a['dgm'], places=3,
+                                   msg='ground-level area polygon stays at the DGM')
+
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
             m = json.load(f)

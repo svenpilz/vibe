@@ -217,12 +217,12 @@ export function domWindowMedian(domSampler, e, n, r = 2, maskFn = null) {
   return use[use.length >> 1];
 }
 
-export function onStructure(x, z, props, dgm, bridgePolys, kind = 'line', lineRamp = false) {
+export function onStructure(x, z, props, dgm, bridgePolys, kind = 'line', lineRamp = false, areaRamp = false) {
   if (props['man_made'] === 'bridge' || props.bridge === 'yes') return true;
   if (inBridgeMask(x, z, bridgePolys) && String(props.layer) === '1') return true;
-  if (kind !== 'line') return false;
   const layerNum = Number(props.layer);
   if (Number.isFinite(layerNum) && layerNum < 0) return false;
+  if (kind === 'area') return areaRamp;
   if (!lineRamp) return false;
   const cls = props.highway ?? props['area:highway'];
   if (VEHICULAR.has(cls) && distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) return true;
@@ -234,6 +234,33 @@ export function lineIsRamp(pts, props, dgmAt, domWindowMedianAt, bridgePolys) {
   if (!VEHICULAR.has(cls)) return false;
   const layerNum = Number(props.layer);
   if (Number.isFinite(layerNum) && layerNum < 0) return false;
+  if (!pts.some(([x, z]) => distToBridgeOutline(x, z, bridgePolys) <= TOUCH_RADIUS)) return false;
+  for (const [x, z] of pts) {
+    if (distToBridgeOutline(x, z, bridgePolys) > RAMP_RADIUS) continue;
+    const e = x + ORIGIN[0];
+    const n = ORIGIN[1] - z;
+    if (domWindowMedianAt(e, n) - dgmAt(e, n) >= STRUCT_DIFF) return true;
+  }
+  return false;
+}
+
+export function areaIsRamp(contour, props, dgmAt, domWindowMedianAt, bridgePolys) {
+  // same rule as lineIsRamp, for area:highway polygons (ramps/motorway links):
+  // vehicular area touching the bridge with elevated masked DOM nearby -> the
+  // polygon is lifted like its centerline, not left at the DGM
+  const cls = props['area:highway'] ?? props.highway;
+  if (!VEHICULAR.has(cls)) return false;
+  const layerNum = Number(props.layer);
+  if (Number.isFinite(layerNum) && layerNum < 0) return false;
+  const closed = contour[0] && contour[0][0] === contour[contour.length - 1][0] && contour[0][1] === contour[contour.length - 1][1]
+    ? contour.slice(0, -1) : contour;
+  const pts = [];
+  for (let i = 0; i < closed.length; i++) {
+    const [x0, z0] = closed[i];
+    const [x1, z1] = closed[(i + 1) % closed.length];
+    const steps = Math.max(1, Math.floor(Math.hypot(x1 - x0, z1 - z0) / 5.0));
+    for (let s = 0; s <= steps; s++) pts.push([x0 + (x1 - x0) * s / steps, z0 + (z1 - z0) * s / steps]);
+  }
   if (!pts.some(([x, z]) => distToBridgeOutline(x, z, bridgePolys) <= TOUCH_RADIUS)) return false;
   for (const [x, z] of pts) {
     if (distToBridgeOutline(x, z, bridgePolys) > RAMP_RADIUS) continue;
@@ -333,7 +360,7 @@ function deckAt(x, z, bridgePolys, deckMed) {
 export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePolys, deckMed, maskFn = null) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
-  return function assign(e, n, props, sampleOverride, areaMed, kind = 'line', lineRamp = false) {
+  return function assign(e, n, props, sampleOverride, areaMed, kind = 'line', lineRamp = false, areaRamp = false) {
     const se = sampleOverride ? sampleOverride[0] : e;
     const sn = sampleOverride ? sampleOverride[1] : n;
     const dgm = dgmSampler(se, sn);
@@ -350,7 +377,7 @@ export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePo
       }
     }
     const dom = domSampler(se, sn);
-    if (!onStructure(x, z, props, dgm, bridgePolys, kind, lineRamp)) {
+    if (!onStructure(x, z, props, dgm, bridgePolys, kind, lineRamp, areaRamp)) {
       // default elevation: the filtered DOM (objects masked back to DGM); under
       // the bridge footprint and for negative layers the DGM stays authoritative
       let h = dgm;
@@ -420,10 +447,14 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const ring = projectRing(rings[0]);
   const contour = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length);
   const pts = contour.map(([x, z]) => new THREE.Vector2(x, z));
-  const areaMed = opts.areaMedian && (isBridge || String(props.layer) === '1') ? opts.areaMedian(contour) : null;
+  const isL1 = String(props.layer) === '1';
+  const ramp = !isBridge && !isL1 && opts.bridgePolys && opts.dgmAt && opts.domWindowMedianAt
+    ? areaIsRamp(contour, props, opts.dgmAt, opts.domWindowMedianAt, opts.bridgePolys)
+    : false;
+  const areaMed = opts.areaMedian && (isBridge || isL1 || ramp) ? opts.areaMedian(contour) : null;
   const heights = contour.map(([x, z]) => {
     const [sx, sz] = insetSamplePoint(x, z, contour);
-    return assign(x + ORIGIN[0], ORIGIN[1] - z, feature.properties, [sx + ORIGIN[0], ORIGIN[1] - sz], areaMed, 'area');
+    return assign(x + ORIGIN[0], ORIGIN[1] - z, feature.properties, [sx + ORIGIN[0], ORIGIN[1] - sz], areaMed, 'area', false, ramp);
   });
   const shape = new THREE.Shape(pts);
   const tris = THREE.ShapeUtils.triangulateShape(contour.map(([x, z]) => new THREE.Vector2(x, z)), []);

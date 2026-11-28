@@ -640,12 +640,13 @@ def dom_window_median(dom_grid, e, n, r=2, mask=None):
     return vals[len(vals) // 2]
 
 
-def on_structure(e, n, props, dgm, bridge_polys, kind='line', line_ramp=False):
-    if props.get('man_made') == 'bridge' or props.get('bridge') == 'yes':
-        return True
-    if in_bridge_mask(e, n, bridge_polys) and str(props.get('layer')) == '1':
-        return True
-    if kind != 'line':
+def area_is_ramp(poly, props, dgm_grid, dom_grid, bridge_polys, dom_mask=None):
+    """Area polygon of a vehicular road that actually touches the bridge and has
+    elevated (masked window-median) DOM near it - the same rule as line_is_ramp,
+    so area:highway polygons of ramps/motorway links match their centerlines
+    instead of falling back to the DGM."""
+    cls = props.get('area:highway') or props.get('highway')
+    if cls not in VEHICULAR:
         return False
     layer = props.get('layer')
     try:
@@ -653,6 +654,37 @@ def on_structure(e, n, props, dgm, bridge_polys, kind='line', line_ramp=False):
             return False
     except (TypeError, ValueError):
         pass
+    if not poly or min(dist_to_bridge_outline(e, n, bridge_polys) for e, n in poly) > TOUCH_RADIUS:
+        return False
+    pts = []
+    closed = list(poly)
+    if closed[0] != closed[-1]:
+        closed.append(closed[0])
+    for (e0, n0), (e1, n1) in zip(closed, closed[1:]):
+        steps = max(1, int(math.hypot(e1 - e0, n1 - n0) / 5.0))
+        for s in range(steps + 1):
+            pts.append((e0 + (e1 - e0) * s / steps, n0 + (n1 - n0) * s / steps))
+    for e, n in pts:
+        if dist_to_bridge_outline(e, n, bridge_polys) > RAMP_RADIUS:
+            continue
+        if dom_window_median(dom_grid, e, n, mask=dom_mask) - sample(dgm_grid, e, n) >= STRUCT_DIFF:
+            return True
+    return False
+
+
+def on_structure(e, n, props, dgm, bridge_polys, kind='line', line_ramp=False, area_ramp=False):
+    if props.get('man_made') == 'bridge' or props.get('bridge') == 'yes':
+        return True
+    if in_bridge_mask(e, n, bridge_polys) and str(props.get('layer')) == '1':
+        return True
+    layer = props.get('layer')
+    try:
+        if layer is not None and float(layer) < 0:
+            return False
+    except (TypeError, ValueError):
+        pass
+    if kind == 'area':
+        return area_ramp
     if not line_ramp:
         return False
     cls = props.get('highway') or props.get('area:highway')
@@ -784,7 +816,7 @@ def _neg_layer(props):
 
 def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER,
                   poly=None, kind='line', area_dom_med=None, dom_mask=None, line_ramp=False,
-                  domf_grid=None):
+                  domf_grid=None, area_ramp=False):
     se, sn = (e, n)
     if poly is not None:
         se, sn = inset_sample_point(e, n, poly)
@@ -798,7 +830,8 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
         cls = props.get('highway') or props.get('area:highway')
         if cls in VEHICULAR and dist_to_bridge_outline(e, n, bridge_polys) <= RAMP_RADIUS:
             dom_med = dom_window_median(dom_grid, se, sn, mask=dom_mask)
-    if not on_structure(e, n, props, dgm, bridge_polys, kind=kind, line_ramp=line_ramp):
+    if not on_structure(e, n, props, dgm, bridge_polys, kind=kind, line_ramp=line_ramp,
+                        area_ramp=area_ramp):
         # default elevation: the filtered DOM (objects masked back to DGM); under
         # the bridge footprint and for negative layers the DGM stays authoritative
         if domf_grid is not None and not _neg_layer(props) and not in_bridge_mask(e, n, bridge_polys, buffer_m):

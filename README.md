@@ -139,6 +139,11 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
      the `motorway_link` ramps connecting to the bridge. The touch requirement keeps
      the halo robust: ground streets merely *near* the bridge (e.g. Beckerstraße,
      ≥ 48 m away) are never lifted by buildings/embankment pixels in the DOM.
+   - it is an **area polygon** of a vehicular road (`area:highway`, incl.
+     `motorway_link`) passing the same ramp test (`area_is_ramp`, edges densified
+     to 5 m) — ramp/embankment areas (e.g. way/1225735844) then get their
+     **inset-median DOM** like `layer=1` areas, so the polygons match their
+     centerlines instead of staying flat at the DGM.
    Heights: on-structure **areas** get the **inset-median DOM** of their own polygon
    (computed only for bridge/`layer=1` areas), bridge/`layer=1` vertices get the
    containing bridge's **deck median** (median DOM over cell centers ≥ 2 m inside the

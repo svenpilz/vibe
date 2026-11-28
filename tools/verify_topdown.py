@@ -77,14 +77,19 @@ def main():
         props = f['properties']
         pts, kind, poly = feature_points(f)
         amed = None
-        if kind == 'area' and poly and (props.get('man_made') == 'bridge' or str(props.get('layer')) == '1'):
-            amed = hf.area_inset_dom_median(dom, poly, mask=dom_mask)
+        aramp = False
+        if kind == 'area' and poly:
+            if props.get('man_made') == 'bridge' or str(props.get('layer')) == '1':
+                amed = hf.area_inset_dom_median(dom, poly, mask=dom_mask)
+            elif hf.area_is_ramp(poly, props, dgm, dom, bridges, dom_mask=dom_mask):
+                aramp = True
+                amed = hf.area_inset_dom_median(dom, poly, mask=dom_mask)
         ramp = line_ramp(pts, props, bridges, dgm, dom, dom_mask) if kind == 'line' else False
         for e, n in pts:
             total_verts += 1
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
                                  poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed,
-                                 dom_mask=dom_mask, line_ramp=ramp, domf_grid=domf)
+                                 dom_mask=dom_mask, line_ramp=ramp, domf_grid=domf, area_ramp=aramp)
             if a['on_bridge']:
                 on_struct += 1
                 ref_dom = amed if (kind == 'area' and amed is not None) else hf.dom_window_median(dom, e, n, mask=dom_mask)
