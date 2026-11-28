@@ -132,11 +132,6 @@ const bldRings = bld.features.map((f) => osm3d.projectRing(osm3d.ringsOf(f)[0]))
 const bmask = osm3d.rasterizePolysMask(domH, bldRings);
 const bcells = bmask.reduce((a, b) => a + b, 0);
 if (bcells < 20000) fail0.push(`building cutout mask too small: ${bcells}`);
-const groundGeo = osm3d.buildGroundMesh(domGrid, domGrid, bmask);
-const gstep = domH.ncols * domH.nrows > 1000000 ? 2 : 1;
-const fullTris = (Math.ceil(domH.nrows / gstep) - 1) * (Math.ceil(domH.ncols / gstep) - 1) * 2;
-const gTris = groundGeo.getIndex().count / 3;
-if (!(gTris < fullTris && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutout wrong: ${gTris}/${fullTris} tris`);
 // canyon-filled DGM: bridge hole filled along the cut centerline (no nodata inside bridge footprint)
 const harmH = JSON.parse(readFileSync(join(repo, 'data/dgm_canyon_osm_region.json'), 'utf8'));
 const harmVals = new Float32Array(readFileSync(join(repo, 'data/dgm_canyon_osm_region.bin')).buffer);
@@ -158,10 +153,60 @@ for (const poly of bridgePolys) {
   }
 }
 if (holeBad > 0) fail0.push(`canyon-filled DGM has ${holeBad} nodata cells inside bridge footprints (hole not filled)`);
+// mirror src/main.js: domf ground with bridge-footprint cells overwritten by
+// the canyon-filled DGM (ground under bridges = interpolated ground, not deck)
+const domfGroundVals = new Float32Array(domVals);
+for (const poly of bridgePolys) {
+  const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
+  const c0 = Math.max(0, Math.floor((Math.min(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5));
+  const c1 = Math.min(domH.ncols - 1, Math.ceil((Math.max(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5));
+  const r0 = Math.max(0, Math.floor((osm3d.ORIGIN[1] - Math.max(...zs) - domH.origin_y) / domH.cellsize - 0.5));
+  const r1 = Math.min(domH.nrows - 1, Math.ceil((osm3d.ORIGIN[1] - Math.min(...zs) - domH.origin_y) / domH.cellsize - 0.5));
+  for (let row = r0; row <= r1; row++) {
+    const n = domH.origin_y + (row + 0.5) * domH.cellsize;
+    for (let col = c0; col <= c1; col++) {
+      const e = domH.origin_x + (col + 0.5) * domH.cellsize;
+      if (osm3d.pointInPoly(e - osm3d.ORIGIN[0], osm3d.ORIGIN[1] - n, poly)) {
+        domfGroundVals[row * domH.ncols + col] = harmVals[row * domH.ncols + col];
+      }
+    }
+  }
+}
+const groundGeo = osm3d.buildGroundMesh({ header: domH, values: domfGroundVals }, bmask);
+const gstep = domH.ncols * domH.nrows > 1000000 ? 2 : 1;
+const fullTris = (Math.ceil(domH.nrows / gstep) - 1) * (Math.ceil(domH.ncols / gstep) - 1) * 2;
+const gTris = groundGeo.getIndex().count / 3;
+if (!(gTris < fullTris && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutout wrong: ${gTris}/${fullTris} tris`);
 const bg = osm3d.buildBuildingGeometry(bldRings[0], 60, 45);
 if (!bg[0] || !bg[1] || bg[0].getIndex().count === 0 || bg[1].getIndex().count === 0) fail0.push('building geometry empty');
 const gp = groundGeo.getAttribute('position');
-if (!(gp.getY(0) < domVals[0])) fail0.push('ground layer must sit below the DGM surface (no z-fighting)');
+if (!(gp.getY(0) < domVals[0])) fail0.push('ground layer must sit below the filtered-DOM surface (no z-fighting)');
+// the ground layer comes from the DOM-filtered grid: the viaduct area
+// (way/1281699603) must be visible in it (elevated above the local DGM), while
+// under the Friedenauer bridge it must stay at the canyon ground, not the deck
+function groundYAt(e, n) {
+  const x = e - osm3d.ORIGIN[0], z = osm3d.ORIGIN[1] - n;
+  let best = null, bd = 1e9;
+  for (let i = 0; i < gp.count; i++) {
+    const d = (gp.getX(i) - x) ** 2 + (gp.getZ(i) - z) ** 2;
+    if (d < bd) { bd = d; best = gp.getY(i); }
+  }
+  return best;
+}
+{
+  const vf = osm.features.find(f => f.properties.osm_id === 1281699603);
+  const vring = osm3d.projectRing(osm3d.ringsOf(vf)[0]);
+  const [vcx, vcz] = osm3d.polygonCentroid(vring);
+  const vbase = dgmS(vcx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - vcz);
+  const gy = groundYAt(vcx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - vcz);
+  if (!(gy > vbase + 1.0)) fail0.push(`viaduct not visible in the ground layer: groundY ${gy} vs base ${vbase.toFixed(2)}`);
+  const bf = osm.features.find(f => f.properties.osm_id === 396510718);
+  const bring = osm3d.projectRing(osm3d.ringsOf(bf)[0]);
+  const [bcx, bcz] = osm3d.polygonCentroid(bring);
+  const bdeck = deckMed[bridgePolys.findIndex(p => p.length && osm3d.pointInPoly(bcx, bcz, p))] ?? Math.max(...deckMed);
+  const bgy = groundYAt(bcx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - bcz);
+  if (!(bgy < bdeck - 2.0)) fail0.push(`ground under the bridge must be the canyon ground, not the deck: groundY ${bgy} vs deck ${bdeck}`);
+}
 if (!(cnnMin > 20 && cnnMax < 120)) fail0.push(`CNN elevation range implausible: ${cnnMin}..${cnnMax}`);
 const lamp = objs.features.find(f => {
   if (f.properties.highway !== 'street_lamp') return false;

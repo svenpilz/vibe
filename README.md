@@ -307,12 +307,14 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    to local **DGM** → a real 3D bridge over the cutting.
    **Virtual ground layer + extruded buildings** (checkbox *ground layer +
    extruded buildings*, on by default; hidden when a terrain radio view is
-   active): a grass-green placeholder mesh over the whole region at per-cell
-   `min(canyon-filled DGM, filtered DOM)` with a 3×3 minimum filter, minus 0.15 m.
-   The ground level uses the **DOM-filtered (CNN) elevation everywhere, except
-   under bridge footprints**, where the **canyon-filled (interpolated) DGM** is
-   used instead of the deck (the viewer overwrites the bridge-footprint cells of
-   the `domf` grid with the canyon DGM; same for the ground mesh). The
+   active): a grass-green placeholder mesh over the whole region built **from the
+   DOM-filtered (CNN) grid itself** (not a min with the DGM), with a 3×3 minimum
+   filter, minus 0.15 m. The ground level therefore uses the **DOM-filtered
+   elevation everywhere — including elevated surfaces, so viaducts/ramps/
+   embankments are visible in the ground layer — except under bridge
+   footprints**, where the **canyon-filled (interpolated) DGM** is used instead
+   of the deck (the viewer overwrites the bridge-footprint cells of the `domf`
+   grid with the canyon DGM before building the ground mesh). The
    **canyon-filled DGM** (`data/dgm_canyon_*.` window + region variant,
    `tools/harmonize_ground.py`): the raw DGM carries dune artifacts under bridges,
    so every bridge-occluded cell is filled **rim-to-rim** — per 1 m tangential bin,

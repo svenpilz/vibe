@@ -669,25 +669,25 @@ export function rasterizePolysMask(h, polysLocal) {
   return mask;
 }
 
-export function buildGroundMesh(dgmGrid, domfGrid, buildingMask) {
-  // Virtual placeholder ground: per-cell min(harmonic DGM, filtered DOM) with a
-  // 3x3 minimum filter, minus GROUND_OFFSET. The harmonic DGM has the
-  // bridge-occluded hole filled by a Laplace BVP, so under bridges the ground is
-  // smooth (no DGM dune artifacts) and stays at the lowest-layer level, not the
-  // deck. Always the lowest surface -> no occlusion, no z-fighting.
-  const h = dgmGrid.header;
+export function buildGroundMesh(domfGrid, buildingMask) {
+  // Virtual placeholder ground from the DOM-FILTERED grid (domf), with a 3x3
+  // minimum filter, minus GROUND_OFFSET. domf already is the DGM on plain ground
+  // and keeps the DOM on elevated surfaces (viaducts, ramps, embankments - so
+  // they are visible in the ground layer), while bridge-footprint cells were
+  // overwritten with the canyon-filled (rim-interpolated) DGM by the caller -
+  // under bridges the ground therefore stays at the interpolated ground level,
+  // not the deck. The 3x3 min filter + GROUND_OFFSET keep it strictly below
+  // every OSM feature -> no occlusion, no z-fighting.
+  const h = domfGrid.header;
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
   const ox = h.origin_x - ORIGIN[0];
   const oz = ORIGIN[1] - h.origin_y;
   const nodata = h.nodata;
-  const dvals = dgmGrid.values;
-  const fvals = domfGrid ? domfGrid.values : dvals;
+  const fvals = domfGrid.values;
   const g = new Float32Array(nc * nr);
   for (let i = 0; i < nc * nr; i++) {
-    const v = dvals[i];
     const f = fvals[i];
-    let val = v === nodata ? f : (f === nodata ? v : Math.min(v, f));
-    g[i] = val === nodata ? 0 : val;
+    g[i] = f === nodata ? 0 : f;
   }
   const gMin = new Float32Array(g);
   for (let row = 0; row < nr; row++) {

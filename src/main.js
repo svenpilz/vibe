@@ -369,7 +369,7 @@ function wireUi() {
     const bldRings = renderFeats.map(([, ring]) => ring);
     const bmask = rasterizePolysMask(dom.header, bldRings);
     groundMesh = new THREE.Mesh(
-      buildGroundMesh(grids.dgmH, grids.domf, bmask),  // grids.domf already canyon-filled under bridges
+      buildGroundMesh(grids.domf, bmask),  // ground layer from the DOM-filtered grid; grids.domf is canyon-filled under bridges
       new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     );
     groundMesh.renderOrder = 1;
