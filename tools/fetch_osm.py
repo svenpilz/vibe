@@ -15,7 +15,9 @@ BRIDGE_LAT = 52.467178
 BRIDGE_LON = 13.337387
 BRIDGE_OSM_WAY = '396510718'
 
-BBOX = (13.335, 52.464, 13.348, 52.472)
+# covers the full 600x600 m raster window (lon 13.33308..13.34170, lat 52.46442..52.46994)
+# with margin, so building footprints at the west edge are included in the raw XML
+BBOX = (13.3328, 52.4638, 13.348, 52.4705)
 
 UA = {'User-Agent': 'vibe-heightfield-osm3d/1.0 (OSM 3D visualizer; local research project)'}
 

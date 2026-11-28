@@ -74,6 +74,35 @@ def building_polys():
     return polys
 
 
+VEGETATION_NATURAL = ('wood', 'scrub')
+VEGETATION_LANDUSE = ('forest', 'grass', 'meadow', 'greenfield', 'recreation_ground')
+VEGETATION_LEISURE = ('garden', 'park', 'nature_reserve')
+
+
+def vegetation_polys():
+    """Vegetation landuse polygons from the raw bbox OSM XML (UTM33 polys):
+    gardens, scrub, woods, parks, grass - places where the DOM shows canopy,
+    not ground."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(os.path.join(DATA, 'raw', 'osm_friedenauer_bruecke_bbox.osm')).getroot()
+    nodes = {n.get('id'): n for n in root.findall('node')}
+    polys = []
+    for w in root.findall('way'):
+        tags = {t.get('k'): t.get('v') for t in w.findall('tag')}
+        if not (tags.get('natural') in VEGETATION_NATURAL
+                or tags.get('landuse') in VEGETATION_LANDUSE
+                or tags.get('leisure') in VEGETATION_LEISURE):
+            continue
+        coords = []
+        for nd in w.findall('nd'):
+            nn = nodes.get(nd.get('ref'))
+            if nn is not None:
+                coords.append(wgs84_to_utm33(float(nn.get('lat')), float(nn.get('lon'))))
+        if len(coords) >= 3:
+            polys.append(coords)
+    return polys
+
+
 def load_tophat_mask():
     """Multi-scale morphological top-hat object mask (tools/learn_tophat_mask.py)."""
     with open(os.path.join(DATA, 'dom_tophat_mask.json'), encoding='utf-8') as f:
@@ -85,12 +114,30 @@ def load_tophat_mask():
     return header, bytearray(struct.unpack(f'<{n}B', raw))
 
 
-def combined_dom_mask(dom_grid, objects):
-    """Geometric lamp/tree mask OR learned object mask OR top-hat object mask."""
-    geom = build_dom_mask(dom_grid, objects)
+TREE_CROWN_MAX_M = 14.0   # DOM-derived crown expansion radius cap around mapped trees
+CROWN_DIFF_M = 2.0        # DOM-DGM >= this counts as crown/vegetation cell
+RAMP_LINE_BUFFER_M = 7.0  # buffer around ramp lines that counts as protected surface
+
+
+def combined_dom_mask(dom_grid, objects, dgm_grid=None, osm=None):
+    """Geometric lamp/tree mask (with DOM-derived crown expansion) OR learned
+    object mask OR top-hat object mask, PLUS the catch-all: every cell elevated
+    >= STRUCT_DIFF above the DGM that is not on a protected surface (bridges,
+    layer=1, elevated road areas, buildings, ramp-line buffers) is an object
+    spike and gets masked. Result: the filtered DOM equals the DGM everywhere
+    except on annotated structures."""
+    geom = build_dom_mask(dom_grid, objects, dgm_grid=dgm_grid, osm=osm)
     _, learned = load_learned_mask()
     _, tophat = load_tophat_mask()
-    return bytearray(a | b | c for a, b, c in zip(geom, learned, tophat))
+    combined = bytearray(a | b | c for a, b, c in zip(geom, learned, tophat))
+    if dgm_grid is not None and osm is not None:
+        h, domv = dom_grid
+        _, dgmv = dgm_grid
+        prot = protected_surface_mask(dom_grid, dgm_grid, osm, geom)
+        for i in range(len(combined)):
+            if not combined[i] and not prot[i] and domv[i] - dgmv[i] >= STRUCT_DIFF:
+                combined[i] = 1
+    return combined
 
 
 def object_radius(props):
@@ -119,9 +166,10 @@ def _mark_circle(mask, h, e, n, r):
                 mask[row * nc + col] = 1
 
 
-def build_dom_mask(dom_grid, objects):
+def build_dom_mask(dom_grid, objects, dgm_grid=None, osm=None):
     h, vals = dom_grid
     mask = bytearray(h['ncols'] * h['nrows'])
+    tree_pts = []
     for f in objects['features']:
         props = f['properties']
         r = object_radius(props)
@@ -130,12 +178,53 @@ def build_dom_mask(dom_grid, objects):
             lon, lat = g['coordinates']
             e, n = wgs84_to_utm33(lat, lon)
             _mark_circle(mask, h, e, n, r)
+            if props.get('natural') == 'tree':
+                tree_pts.append((e, n))
         else:
             pts = [wgs84_to_utm33(lat, lon) for lon, lat in g['coordinates']]
             for (e0, n0), (e1, n1) in zip(pts, pts[1:]):
                 steps = max(1, int(math.hypot(e1 - e0, n1 - n0)))
                 for s in range(steps + 1):
                     _mark_circle(mask, h, e0 + (e1 - e0) * s / steps, n0 + (n1 - n0) * s / steps, r)
+            if props.get('natural') == 'tree_row':
+                tree_pts.extend(pts)
+    # DOM-derived crown expansion: many mapped trees have no diameter tag (r=3 m)
+    # but crowns reaching 10+ m in the DOM. Mark every elevated (DOM-DGM >=
+    # CROWN_DIFF_M) cell within TREE_CROWN_MAX_M of a mapped tree, except on
+    # protected surfaces (buildings, bridges, ramps) which must be preserved.
+    if dgm_grid is not None and osm is not None:
+        _, dgmv = dgm_grid
+        prot = protected_surface_mask(dom_grid, dgm_grid, osm, mask)
+        nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+        r = TREE_CROWN_MAX_M
+        for e, n in tree_pts:
+            col0 = max(0, int((e - r - h['origin_x']) / cs - 0.5))
+            col1 = min(nc - 1, int((e + r - h['origin_x']) / cs - 0.5) + 1)
+            row0 = max(0, int((n - r - h['origin_y']) / cs - 0.5))
+            row1 = min(nr - 1, int((n + r - h['origin_y']) / cs - 0.5) + 1)
+            for row in range(row0, row1 + 1):
+                nn = h['origin_y'] + (row + 0.5) * cs
+                for col in range(col0, col1 + 1):
+                    ee = h['origin_x'] + (col + 0.5) * cs
+                    idx = row * nc + col
+                    if math.hypot(ee - e, nn - n) <= r and not prot[idx] \
+                            and vals[idx] - dgmv[idx] >= CROWN_DIFF_M:
+                        mask[idx] = 1
+        # vegetation landuse polygons (gardens, scrub, parks, ...): mask the
+        # canopy cells (elevated above DGM), keep protected surfaces untouched
+        for poly in vegetation_polys():
+            xs = [q[0] for q in poly]
+            ys = [q[1] for q in poly]
+            for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                             min(nr, int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+                nn = h['origin_y'] + (row + 0.5) * cs
+                for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                                 min(nc, int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                    ee = h['origin_x'] + (col + 0.5) * cs
+                    idx = row * nc + col
+                    if point_in_poly(ee, nn, poly) and not prot[idx] \
+                            and vals[idx] - dgmv[idx] >= CROWN_DIFF_M:
+                        mask[idx] = 1
     return mask
 
 
@@ -168,19 +257,75 @@ def residential_road_mask(osm, h, line_buffer_m=3.0):
     return mask
 
 
-PROTECTED_AREA_DIFF_M = 1.5  # area:highway polygon with median masked DOM-DGM >= this is elevated
+PROTECTED_AREA_P25_M = 1.0   # area:highway polygon whose 25th percentile of masked DOM-DGM
+                             # >= this is elevated (ramps/embankments); p25 is robust to
+                             # tree crowns inside ground-level residential areas
+PROTECTED_AREA_STD_M = 0.8   # ...and whose median 3x3 local DOM std is below this: real
+                             # elevated surfaces are flat plateaus, tree canopy is bumpy
+
+
+def local_std3(domv, nc, nr):
+    """3x3 local standard deviation of the DOM grid (flat array -> flat array)."""
+    out = [0.0] * (nc * nr)
+    for row in range(nr):
+        for col in range(nc):
+            vals = []
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    rr, cc = row + dr, col + dc
+                    if 0 <= rr < nr and 0 <= cc < nc:
+                        vals.append(domv[rr * nc + cc])
+            m = sum(vals) / len(vals)
+            out[row * nc + col] = (sum((v - m) ** 2 for v in vals) / len(vals)) ** 0.5
+    return out
+
+
+def area_elevated(dom_grid, dgm_grid, poly, obj_mask=None, inset=2.0, std=None):
+    """True if the polygon is an elevated surface (ramp/embankment/deck-like):
+    p25 of masked DOM-DGM >= PROTECTED_AREA_P25_M AND median local std below
+    PROTECTED_AREA_STD_M (flat plateau, not tree canopy). Pass a precomputed
+    std=local_std3(...) when testing many polygons."""
+    h, domv = dom_grid
+    _, dgmv = dgm_grid
+    nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+    if std is None:
+        std = local_std3(domv, nc, nr)
+    xs = [q[0] for q in poly]
+    ys = [q[1] for q in poly]
+    diffs = []
+    stds = []
+    for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                     min(nr, int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+        n = h['origin_y'] + (row + 0.5) * cs
+        for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                         min(nc, int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+            e = h['origin_x'] + (col + 0.5) * cs
+            idx = row * nc + col
+            if point_in_poly(e, n, poly) and dist_to_poly_edges(e, n, poly) >= inset \
+                    and (obj_mask is None or not obj_mask[idx]):
+                diffs.append(domv[idx] - dgmv[idx])
+                stds.append(std[idx])
+    if not diffs:
+        return False
+    diffs.sort()
+    stds.sort()
+    p25 = diffs[int(0.25 * (len(diffs) - 1))]
+    s50 = stds[len(stds) // 2]
+    return p25 >= PROTECTED_AREA_P25_M and s50 < PROTECTED_AREA_STD_M
 
 
 def protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask=None):
     """Cells on protected, annotated surfaces: man_made=bridge polygons, layer=1
-    area:highway polygons, elevated area:highway polygons (median masked DOM-DGM
-    >= PROTECTED_AREA_DIFF_M), and building footprints. The DOM is kept there by
-    design (bridges/ramps/embankments annotate the DGM); everywhere else the
-    filtered DOM should reproduce the DGM."""
+    area:highway polygons, elevated area:highway polygons (p25 of masked DOM-DGM
+    >= PROTECTED_AREA_P25_M), building footprints, and RAMP_LINE_BUFFER_M around
+    ramp lines. The DOM is kept there by design (bridges/ramps/embankments
+    annotate the DGM); everywhere else the filtered DOM should reproduce the
+    DGM."""
     h, domv = dom_grid
     _, dgmv = dgm_grid
     nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
     mask = bytearray(nc * nr)
+    std3 = local_std3(domv, nc, nr)
 
     def mark_poly(poly):
         xs = [q[0] for q in poly]
@@ -194,25 +339,6 @@ def protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask=None):
                 if point_in_poly(e, n, poly):
                     mask[row * nc + col] = 1
 
-    def area_diff_median(poly, inset=2.0):
-        xs = [q[0] for q in poly]
-        ys = [q[1] for q in poly]
-        vals = []
-        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
-                         min(nr, int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
-            n = h['origin_y'] + (row + 0.5) * cs
-            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
-                             min(nc, int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
-                e = h['origin_x'] + (col + 0.5) * cs
-                idx = row * nc + col
-                if point_in_poly(e, n, poly) and dist_to_poly_edges(e, n, poly) >= inset \
-                        and (obj_mask is None or not obj_mask[idx]):
-                    vals.append(domv[idx] - dgmv[idx])
-        if not vals:
-            return None
-        vals.sort()
-        return vals[len(vals) // 2]
-
     for poly in bridge_polygons(osm):
         mark_poly(poly)
     for f in dedupe_areas(osm)['features']:
@@ -222,12 +348,40 @@ def protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask=None):
         is_l1 = str(p.get('layer')) == '1'
         for ring in geojson_rings(f):
             poly = project_ring(ring)
-            med = area_diff_median(poly)
-            if is_l1 or (med is not None and med >= PROTECTED_AREA_DIFF_M):
+            if is_l1 or area_elevated(dom_grid, dgm_grid, poly, obj_mask, std=std3):
                 mark_poly(poly)
     for poly in building_polys():
         mark_poly(poly)
+
+    def mark_circle(e, n, r):
+        for row in range(max(0, int((n - r - h['origin_y']) / cs - 0.5)),
+                         min(nr, int((n + r - h['origin_y']) / cs - 0.5) + 2)):
+            nn = h['origin_y'] + (row + 0.5) * cs
+            for col in range(max(0, int((e - r - h['origin_x']) / cs - 0.5)),
+                             min(nc, int((e + r - h['origin_x']) / cs - 0.5) + 2)):
+                ee = h['origin_x'] + (col + 0.5) * cs
+                if math.hypot(ee - e, nn - n) <= r:
+                    mask[row * nc + col] = 1
+
+    bridges = bridge_polygons(osm)
+    for f in dedupe_areas(osm)['features']:
+        p = f['properties']
+        if p.get('highway') and f['geometry']['type'] == 'LineString':
+            pts = [wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+            if line_is_ramp(pts, p, dgm_grid, dom_grid, bridges, dom_mask=obj_mask):
+                for e, n in pts:
+                    mark_circle(e, n, RAMP_LINE_BUFFER_M)
     return mask
+
+
+def domf_grid(dom_grid, dgm_grid, osm, obj_mask=None):
+    """Filtered DOM used for elevations: the DOM on protected surfaces
+    (bridges, layer=1, elevated road areas, buildings, ramp-line buffers), the
+    DGM everywhere else - i.e. a DGM annotated by the DOM for structures only."""
+    h, domv = dom_grid
+    _, dgmv = dgm_grid
+    prot = protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask)
+    return (h, [domv[i] if prot[i] else dgmv[i] for i in range(len(domv))])
 
 
 def mask_at(mask, h, e, n):

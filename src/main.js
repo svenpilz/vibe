@@ -257,13 +257,15 @@ function wireUi() {
 (async () => {
   try {
     wireUi();
-    const [dgm, dom, osmData, objData, learnedMask, tophatMask, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dom, osmData, objData, learnedMask, tophatMask, protectedMask, vegMask, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_friedenauer_bruecke'),
       loadGrid('data/dom_friedenauer_bruecke'),
       loadJson('data/osm_friedenauer_bruecke.geojson'),
       loadJson('data/osm_objects_friedenauer_bruecke.geojson'),
       loadU8('data/dom_object_mask'),
       loadU8('data/dom_tophat_mask'),
+      loadU8('data/protected_mask'),
+      loadU8('data/vegetation_mask'),
       loadJson('data/raw/dom_height_lut.json'),
       loadJson('data/raw/dgm_height_lut.json'),
     ]);
@@ -272,13 +274,17 @@ function wireUi() {
     luts = { dom: makeLut(lutDom), dgm: makeLut(lutDgm) };
     osm = osmData;
     renderFeatures = dedupeAreas(osm.features);
-    const domMask = buildDomMask(objData, dom);
+    const domMask = buildDomMask(objData, dom, dgm, protectedMask, vegMask);
     geomMaskGrid = { header: dom.header, values: domMask };
     learnedMaskGrid = learnedMask;
     tophatMaskGrid = tophatMask;
     maskFn = (e, n) => maskAt(domMask, dom.header, e, n)
       || maskAt(learnedMask.values, learnedMask.header, e, n)
-      || maskAt(tophatMask.values, tophatMask.header, e, n);
+      || maskAt(tophatMask.values, tophatMask.header, e, n)
+      // catch-all: any spike >= 2 m above the DGM outside protected surfaces is
+      // an object (tree/lamp/mast/car) - the filtered DOM is the DGM there
+      || (!maskAt(protectedMask.values, protectedMask.header, e, n)
+          && samplers.dom(e, n) - samplers.dgm(e, n) >= 2.0);
     const domthValues = new Float32Array(dom.values.length);
     for (let i = 0; i < dom.values.length; i++) {
       const e = dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize;
@@ -290,9 +296,12 @@ function wireUi() {
     luts.domth = luts.dom;
     const domfValues = new Float32Array(dom.values.length);
     for (let i = 0; i < dom.values.length; i++) {
-      const e = dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize;
-      const n = dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize;
-      domfValues[i] = maskFn(e, n) ? dgm.values[i] : dom.values[i];
+      // strict filtered DOM for elevations: DOM only on protected surfaces,
+      // DGM everywhere else (the DGM is the target on ground/residential roads)
+      domfValues[i] = maskAt(protectedMask.values, protectedMask.header,
+        dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize,
+        dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize)
+        ? dom.values[i] : dgm.values[i];
     }
     grids.domf = { header: dom.header, values: domfValues };
     samplers.domf = makeSampler(grids.domf);

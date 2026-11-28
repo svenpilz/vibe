@@ -90,27 +90,10 @@ def main():
     osm = hf.dedupe_areas(hf.load_osm())
     cs = h['cellsize']
     objects = hf.load_objects()
-    geom = hf.build_dom_mask((h, dom), objects)
+    geom = hf.build_dom_mask((h, dom), objects, dgm_grid=(h, dgm), osm=osm)
     geom_a = np.array(geom, dtype=bool).reshape(h['nrows'], h['ncols'])
     bridges = hf.bridge_polygons(osm)
-
-    def area_diff_median(poly):
-        xs = [q[0] for q in poly]
-        ys = [q[1] for q in poly]
-        vals = []
-        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
-                         min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
-            n = h['origin_y'] + (row + 0.5) * cs
-            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
-                             min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
-                e = h['origin_x'] + (col + 0.5) * cs
-                if hf.point_in_poly(e, n, poly) and hf.dist_to_poly_edges(e, n, poly) >= 2.0 \
-                        and not geom_a[row, col]:
-                    vals.append(float(diff[row, col]))
-        if not vals:
-            return None
-        vals.sort()
-        return vals[len(vals) // 2]
+    std3 = hf.local_std3(dom, h['ncols'], h['nrows'])
 
     protected_polys = list(bridges)
     full_clear_ids = {id(p) for p in bridges}  # bridges + layer=1 areas cleared fully
@@ -120,8 +103,7 @@ def main():
         if 'area:highway' in p:
             for ring in hf.geojson_rings(f):
                 poly = hf.project_ring(ring)
-                med = area_diff_median(poly)
-                if str(p.get('layer')) == '1' or (med is not None and med >= 1.5):
+                if str(p.get('layer')) == '1' or hf.area_elevated((h, dom), (h, dgm), poly, geom_a.reshape(-1), std=std3):
                     protected_polys.append(poly)
                     if str(p.get('layer')) == '1':
                         full_clear_ids.add(id(poly))

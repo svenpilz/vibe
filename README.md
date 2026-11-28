@@ -153,17 +153,28 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    **learned object mask** (`tools/learn_dom_mask.py`, needs numpy+sklearn):
    a random forest over 7×7 m DOM-window features (DOM−DGM, Laplacian, window
    std/range, radial height correlation, structure-tensor anisotropy, max
-   gradient) trained on OSM-derived labels — lamp/tree cells = "object bump";
-   road polygons (`area:highway`, bridges) **and building footprints** = "kept
-   surface" (buildings are flat-topped plateaus with sharp feature edges, like
-   embankments — they teach the classifier what kept structures look like; a
-   mapped lamp/tree standing on a road still wins the "object" label). CV AUC
-   **0.9575**. It predicts an object mask for all elevated cells
-   (`data/dom_object_mask.bin`, 87k cells). **Protected surfaces are never
+   gradient) trained on **residential areas, where the DGM is the ground truth**:
+   cells on residential roads (areas + 3 m-buffered lines) with DOM−DGM ≥ 2 m
+   are positive "object spike" (trees/lamps/cars overhanging the road), cells
+   with DOM−DGM < 1 m are negative "kept ground"; building footprints are added
+   as negatives (kept flat-topped plateaus with sharp feature edges, like
+   embankments); protected surfaces (bridges/ramps) are excluded from training
+   so the model must keep them by generalization. The **best model is chosen by
+   5-fold CV AUC** among logistic regression, random forest (7×7 m window
+   features) and a small **numpy CNN** (conv3x3(8)→maxpool→conv3x3(8)→MLP on raw
+   9×9×2 patches of DOM−DGM and local std): logreg 1.0000, rf 1.0000, cnn 0.9913
+   → logreg shipped. It predicts an object mask for all elevated cells
+   (`data/dom_object_mask.bin`, 114k cells). **Protected surfaces are never
    masked** (`protected_surface_mask` in `tools/heightfield.py`): bridge decks,
-   `layer=1` areas, elevated road areas (median masked DOM−DGM ≥ 1.5 m —
-   ramps/embankments) and buildings — there the DOM is the annotation we keep.
-   The viewer ORs all three masks. Open
+   `layer=1` areas, elevated road areas (p25 of masked DOM−DGM ≥ 1 m **and**
+   median 3×3 local std < 0.8 m — real ramps/embankments are flat plateaus,
+   tree canopy is bumpy), buildings, and 7 m buffers around ramp lines — there
+   the DOM is the annotation we keep. The viewer ORs all masks **plus a
+   catch-all**: any cell ≥ 2 m above the DGM outside protected surfaces is an
+   object spike and masked. The geometric mask also grows **DOM-derived tree
+   crowns** (elevated cells within 14 m of a mapped tree, cap) and **vegetation
+   landuse polygons** (gardens/scrub/parks from the raw OSM XML,
+   `data/vegetation_mask.bin`), never touching protected surfaces. Open
    pretrained alternatives researched: nDSM raster segmentation models exist
    (e.g. Hugging Face `mvdelibas/ndsm-building-vegetation-seg-yolo11s`,
    YOLO11-seg on height-above-ground rasters — closest fit for 1 m DOM rasters),
@@ -196,11 +207,13 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    cells sit at median 18.4 m DOM−DGM (97.9 % > 3 m). All heights are clamped to
    `[DGM, maxDeckMedian + 3 m]`. The rendered mesh keeps the **original OSM
    vertices, unmodified and in order** (vertex→height 1:1). All other vertices get the
-   **filtered DOM** (`domf`: masked object cells back to DGM) sampled at the vertex
-   (2 m inset for polygons) — so ground follows the DGM, while embankments and
-   other kept structures follow the DOM. Exception: inside the bridge footprint
-   (without `layer=1`) and for negative `layer` the **DGM** stays authoritative, so
-   the motorway passing *under* the bridge renders at ground level.
+   **filtered DOM** (`domf`: strictly the DGM everywhere except protected surfaces,
+   where it is the DOM — i.e. a DGM annotated by the DOM for structures only)
+   sampled at the vertex (2 m inset for polygons) — so residential roads render
+   exactly flat at the DGM, while embankments/bridges follow the DOM. Exception:
+   inside the bridge footprint (without `layer=1`) and for negative `layer` the
+   **DGM** stays authoritative, so the motorway passing *under* the bridge renders
+   at ground level.
    **Safety margin against height jumps**: for polygon vertices the elevation is
    sampled at a point pulled ~2 m toward the polygon interior (verified inside,
    halving fallback) instead of exactly at the boundary vertex, so neighboring

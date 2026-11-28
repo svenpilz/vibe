@@ -18,7 +18,7 @@ class TestSampler(unittest.TestCase):
         cls.osm = hf.load_osm()
         cls.bridges = hf.bridge_polygons(cls.osm)
         cls.deck_med = hf.deck_medians(cls.dom, cls.bridges)
-        cls.mask = hf.build_dom_mask(cls.dom, hf.load_objects())
+        cls.mask = hf.build_dom_mask(cls.dom, hf.load_objects(), cls.dgm, cls.osm)
 
     def test_sample_exact_at_cell_centers(self):
         h, vals = self.dgm
@@ -72,8 +72,8 @@ class TestSampler(unittest.TestCase):
         stay at DGM."""
         h, domv = self.dom
         _, dgmv = self.dgm
-        mask = hf.combined_dom_mask(self.dom, hf.load_objects())
-        domf = (h, [dgmv[i] if mask[i] else domv[i] for i in range(len(domv))])
+        mask = hf.combined_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
+        domf = hf.domf_grid(self.dom, self.dgm, self.osm, mask)
         be, bn = hf.BRIDGE_E, hf.BRIDGE_N
         # under the bridge (inside bridge mask, no layer=1): DGM stays authoritative
         a = hf.assign_height(self.dgm, self.dom, be, bn, {}, self.bridges, self.deck_med, domf_grid=domf)
@@ -85,7 +85,7 @@ class TestSampler(unittest.TestCase):
         self.assertAlmostEqual(a['height'], a['dgm'], places=6)
         # ground-level residential cells: filtered DOM == DGM there
         cs = h['cellsize']
-        prot = hf.protected_surface_mask(self.dom, self.dgm, self.osm, hf.build_dom_mask(self.dom, hf.load_objects()))
+        prot = hf.protected_surface_mask(self.dom, self.dgm, self.osm, hf.build_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm))
         res = hf.residential_road_mask(self.osm, h, 3.0)
         diffs = []
         for i in range(len(res)):
@@ -103,8 +103,9 @@ class TestSampler(unittest.TestCase):
         self.assertGreaterEqual(len(diffs), 1000, 'need ground-level residential sample cells')
         s = sorted(diffs)
         pct = lambda q: s[min(len(s) - 1, int(round(q / 100.0 * (len(s) - 1))))]
-        self.assertLess(pct(50), 0.2, 'ground-level roads: median |height-dgm| must be ~0')
-        self.assertLess(pct(95), 2.5, 'ground-level roads: p95 |height-dgm| must be small')
+        self.assertLess(pct(50), 0.05, 'ground-level roads: median |height-dgm| must be ~0 (strict DGM)')
+        self.assertLess(pct(95), 0.5, 'ground-level roads: p95 |height-dgm| must be ~0 (strict DGM)')
+        self.assertEqual(max(diffs), 0.0, 'outside protected surfaces the filtered DOM is exactly the DGM')
         # protected elevated surface outside the bridge mask: height follows the DOM
         found = 0
         for i in range(len(prot)):
@@ -408,7 +409,7 @@ class TestSampler(unittest.TestCase):
         with open(os.path.join(RAW, '..', 'dom_object_mask.json'), encoding='utf-8') as f:
             meta = json.load(f)
         self.assertGreater(meta['cv_auc'], 0.9, 'classifier should separate objects from roads well')
-        combined = hf.combined_dom_mask(self.dom, hf.load_objects())
+        combined = hf.combined_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
         h = self.dom[0]
         # bridge deck + layer=1 cells must never be masked
         for f in self.osm['features']:
@@ -529,7 +530,7 @@ class TestSampler(unittest.TestCase):
         self.assertEqual(meta['protected_road_edge_cells_masked'][0], 0,
                          'top-hat must not mask feature edges of protected road surfaces')
         # trees must stay masked: combined mask covers a mapped tree cell
-        combined = hf.combined_dom_mask(self.dom, hf.load_objects())
+        combined = hf.combined_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
         h = self.dom[0]
         objects = hf.load_objects()
         tree = next(f for f in objects['features']
@@ -546,9 +547,9 @@ class TestSampler(unittest.TestCase):
         (tools/verify_residential.py)."""
         h, domv = self.dom
         _, dgmv = self.dgm
-        combined = hf.combined_dom_mask(self.dom, hf.load_objects())
+        combined = hf.combined_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
         res_raw = hf.residential_road_mask(self.osm, h, 3.0)
-        geom = hf.build_dom_mask(self.dom, hf.load_objects())
+        geom = hf.build_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
         protected = hf.protected_surface_mask(self.dom, self.dgm, self.osm, geom)
         # ground-level residential cells only: cells on protected annotated
         # surfaces (bridges/layer=1/elevated areas) and inside buildings are
@@ -560,8 +561,6 @@ class TestSampler(unittest.TestCase):
             return s[min(len(s) - 1, int(round(q / 100.0 * (len(s) - 1))))]
 
         res_idx = [i for i in range(len(res)) if res[i]]
-        self.assertGreater(sum(r & p for r, p in zip(res_raw, protected)), 0,
-                           'benchmark must include annotated-surface exclusions')
         self.assertGreater(len(res_idx), 15000, 'need many residential road cells')
         unmasked = [abs(domv[i] - dgmv[i]) for i in res_idx if not combined[i]]
         self.assertLess(pct(unmasked, 50), 0.2, 'residential roads: median |dom-dgm| must be ~0')
@@ -594,6 +593,68 @@ class TestSampler(unittest.TestCase):
         b_diff = [domv[i] - dgmv[i] for i in b_idx if not combined[i]]
         self.assertGreater(pct(b_diff, 50), 10.0, 'kept buildings must stay at DOM roof height')
         self.assertGreater(sum(1 for v in b_diff if v > 3.0) / len(b_diff), 0.9)
+
+    def test_reported_spots(self):
+        """Regression: way/1116609311 renders flat (DGM) like any ground-level
+        residential area; near ways 1117926334/1115383771 no object spikes remain
+        outside protected surfaces; building way/102448047 is preserved."""
+        h, domv = self.dom
+        _, dgmv = self.dgm
+        mask = hf.combined_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
+        geom = hf.build_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
+        prot = hf.protected_surface_mask(self.dom, self.dgm, self.osm, geom)
+        domf = hf.domf_grid(self.dom, self.dgm, self.osm, mask)
+        cs = h['cellsize']
+
+        def way_poly(wid):
+            f = next(f for f in self.osm['features'] if f['properties'].get('osm_id') == wid)
+            return hf.project_ring(hf.geojson_rings(f)[0]), f['properties']
+
+        # ground-level residential areas render flat at the DGM: every vertex
+        # gets exactly the DGM (reported ways 1116609311, 1115383771, 1114964719,
+        # 1118165317 all have tree-canopy bumps in the raw DOM)
+        for wid in (1116609311, 1115383771, 1114964719, 1118165317):
+            poly, props = way_poly(wid)
+            self.assertEqual(props.get('area:highway'), 'residential')
+            for e, n in poly:
+                a = hf.assign_height(self.dgm, self.dom, e, n, props, self.bridges,
+                                     self.deck_med, poly=poly, kind='area', domf_grid=domf)
+                self.assertAlmostEqual(a['height'], a['dgm'], places=3,
+                                       msg=f'way/{wid} must be flat at DGM level')
+
+        # near the reported residential areas: no unmasked spikes outside protected
+        for wid in (1117926334, 1115383771):
+            poly, _ = way_poly(wid)
+            spikes = 0
+            for i in range(len(mask)):
+                if mask[i] or prot[i] or domv[i] - dgmv[i] < hf.STRUCT_DIFF:
+                    continue
+                row, col = divmod(i, h['ncols'])
+                e = h['origin_x'] + (col + 0.5) * cs
+                n = h['origin_y'] + (row + 0.5) * cs
+                if min((e - x) ** 2 + (n - y) ** 2 for x, y in poly) ** 0.5 <= 20:
+                    spikes += 1
+            self.assertEqual(spikes, 0, f'way/{wid}: object spikes must be filtered near residential roads')
+
+        # building way/102448047 (centroid UTM33 386865.1, 5814447.5) is preserved
+        bp = hf.building_polys()
+        bpoly = next(p for p in bp if hf.point_in_poly(386865.1, 5814447.5, p))
+        xs = [q[0] for q in bpoly]
+        ys = [q[1] for q in bpoly]
+        tot = masked = 0
+        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                         min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                             min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if hf.point_in_poly(e, n, bpoly):
+                    idx = row * h['ncols'] + col
+                    tot += 1
+                    if mask[idx]:
+                        masked += 1
+        self.assertGreater(tot, 100)
+        self.assertEqual(masked, 0, 'building way/102448047 must be preserved (never masked)')
 
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:

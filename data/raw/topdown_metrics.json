@@ -1,6 +1,6 @@
 {
   "view": "top-down, DOM surface, all OSM elements overlaid",
-  "dom_masked_cells": 134284,
+  "dom_masked_cells": 119020,
   "elements": 1950,
   "vertices_total": 17276,
   "vertices_on_structure": 533,

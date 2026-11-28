@@ -1,0 +1,10 @@
+{
+  "cells": 99094,
+  "note": "1 = protected annotated surface (bridge / layer=1 / elevated road area / building / ramp-line buffer); the DOM is kept there, never masked",
+  "ncols": 600,
+  "nrows": 600,
+  "cellsize": 1.0,
+  "origin_x": 386757,
+  "origin_y": 5814001,
+  "nodata": -9999.0
+}

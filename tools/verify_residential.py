@@ -41,7 +41,7 @@ def main():
     _, dgmv = dgm
     osm = hf.load_osm()
     objects = hf.load_objects()
-    combined = hf.combined_dom_mask(dom, objects)
+    combined = hf.combined_dom_mask(dom, objects, dgm, osm)
     res_raw = hf.residential_road_mask(osm, h, LINE_BUFFER_M)
 
     bmask = bytearray(h['ncols'] * h['nrows'])

@@ -137,15 +137,20 @@ function markCircle(mask, h, e, n, r) {
   }
 }
 
-export function buildDomMask(objects, domGrid) {
+export const TREE_CROWN_MAX_M = 14.0;
+export const CROWN_DIFF_M = 2.0;
+
+export function buildDomMask(objects, domGrid, dgmGrid = null, protectedGrid = null, vegGrid = null) {
   const h = domGrid.header;
   const mask = new Uint8Array(h.ncols * h.nrows);
+  const treePts = [];
   for (const f of objects.features) {
     const r = objectRadius(f.properties || {});
     const g = f.geometry;
     if (g.type === 'Point') {
       const [e, n] = wgs84ToUtm33(g.coordinates[1], g.coordinates[0]);
       markCircle(mask, h, e, n, r);
+      if ((f.properties || {}).natural === 'tree') treePts.push([e, n]);
     } else if (g.type === 'LineString') {
       const pts = g.coordinates.map(([lon, lat]) => wgs84ToUtm33(lat, lon));
       for (let i = 0; i + 1 < pts.length; i++) {
@@ -153,6 +158,37 @@ export function buildDomMask(objects, domGrid) {
         const [e1, n1] = pts[i + 1];
         const steps = Math.max(1, Math.ceil(Math.hypot(e1 - e0, n1 - n0)));
         for (let s = 0; s <= steps; s++) markCircle(mask, h, e0 + ((e1 - e0) * s) / steps, n0 + ((n1 - n0) * s) / steps, r);
+      }
+      if ((f.properties || {}).natural === 'tree_row') treePts.push(...pts);
+    }
+  }
+  // DOM-derived crown expansion: mapped trees without a diameter tag get r=3 m,
+  // but their DOM crowns reach 10+ m. Mark every elevated cell within
+  // TREE_CROWN_MAX_M of a mapped tree, except on protected surfaces.
+  if (dgmGrid && protectedGrid) {
+    const dh = domGrid.header, dvals = domGrid.values, gvals = dgmGrid.values;
+    const pmask = protectedGrid.values;
+    const nc = dh.ncols, cs = dh.cellsize;
+    // vegetation landuse polygons: mask canopy cells (elevated above DGM)
+    if (vegGrid) {
+      const vmask = vegGrid.values;
+      for (let i = 0; i < mask.length; i++) {
+        if (vmask[i] && !pmask[i] && dvals[i] - gvals[i] >= CROWN_DIFF_M) mask[i] = 1;
+      }
+    }
+    for (const [e, n] of treePts) {
+      const col0 = Math.max(0, Math.floor((e - TREE_CROWN_MAX_M - dh.origin_x) / cs - 0.5));
+      const col1 = Math.min(nc - 1, Math.floor((e + TREE_CROWN_MAX_M - dh.origin_x) / cs - 0.5) + 1);
+      const row0 = Math.max(0, Math.floor((n - TREE_CROWN_MAX_M - dh.origin_y) / cs - 0.5));
+      const row1 = Math.min(dh.nrows - 1, Math.floor((n + TREE_CROWN_MAX_M - dh.origin_y) / cs - 0.5) + 1);
+      for (let row = row0; row <= row1; row++) {
+        const nn = dh.origin_y + (row + 0.5) * cs;
+        for (let col = col0; col <= col1; col++) {
+          const ee = dh.origin_x + (col + 0.5) * cs;
+          const idx = row * nc + col;
+          if (Math.hypot(ee - e, nn - n) <= TREE_CROWN_MAX_M && !pmask[idx]
+              && dvals[idx] - gvals[idx] >= CROWN_DIFF_M) mask[idx] = 1;
+        }
       }
     }
   }

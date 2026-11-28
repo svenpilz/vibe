@@ -60,8 +60,8 @@ def main():
     dom = hf.load_grid('dom_friedenauer_bruecke')
     osm = hf.dedupe_areas(hf.load_osm())
     objects = hf.load_objects()
-    dom_mask = hf.combined_dom_mask(dom, objects)
-    domf = (dom[0], [dgm[1][i] if dom_mask[i] else dom[1][i] for i in range(len(dom[1]))])
+    dom_mask = hf.combined_dom_mask(dom, objects, dgm, osm)
+    domf = hf.domf_grid(dom, dgm, osm, dom_mask)
     bridges = hf.bridge_polygons(osm)
     deck_med = hf.deck_medians(dom, bridges, mask=dom_mask)
 

@@ -40,17 +40,23 @@ const learnedH = JSON.parse(readFileSync(join(repo, 'data/dom_object_mask.json')
 const learnedMask = new Uint8Array(readFileSync(join(repo, 'data/dom_object_mask.bin')).buffer);
 const tophatH = JSON.parse(readFileSync(join(repo, 'data/dom_tophat_mask.json'), 'utf8'));
 const tophatMask = new Uint8Array(readFileSync(join(repo, 'data/dom_tophat_mask.bin')).buffer);
-const domMask = osm3d.buildDomMask(objs, domGrid);
-const maskFn = (e, n) => osm3d.maskAt(domMask, domH, e, n) || osm3d.maskAt(learnedMask, learnedH, e, n) || osm3d.maskAt(tophatMask, tophatH, e, n);
+const protH = JSON.parse(readFileSync(join(repo, 'data/protected_mask.json'), 'utf8'));
+const protMask = new Uint8Array(readFileSync(join(repo, 'data/protected_mask.bin')).buffer);
+const protectedGrid = { header: protH, values: protMask };
+const vegH = JSON.parse(readFileSync(join(repo, 'data/vegetation_mask.json'), 'utf8'));
+const vegMask = new Uint8Array(readFileSync(join(repo, 'data/vegetation_mask.bin')).buffer);
+const vegGrid = { header: vegH, values: vegMask };
+const domMask = osm3d.buildDomMask(objs, domGrid, { header: domH, values: dgmVals }, protectedGrid, vegGrid);
+const maskFn = (e, n) => osm3d.maskAt(domMask, domH, e, n) || osm3d.maskAt(learnedMask, learnedH, e, n)
+  || osm3d.maskAt(tophatMask, tophatH, e, n)
+  || (!osm3d.maskAt(protMask, protH, e, n) && domS(e, n) - dgmS(e, n) >= 2.0);
 const learnedCells = learnedMask.reduce((a, b) => a + b, 0);
 const tophatCells = tophatMask.reduce((a, b) => a + b, 0);
 const bridgePolys = osm3d.buildBridgePolys(osm);
 const deckMed = osm3d.deckMedians(domS, domGrid, bridgePolys, maskFn);
 const domfVals = new Float32Array(domVals.length);
 for (let i = 0; i < domVals.length; i++) {
-  const e = domH.origin_x + (i % domH.ncols + 0.5) * domH.cellsize;
-  const n = domH.origin_y + (Math.floor(i / domH.ncols) + 0.5) * domH.cellsize;
-  domfVals[i] = maskFn(e, n) ? dgmVals[i] : domVals[i];
+  domfVals[i] = protMask[i] ? domVals[i] : dgmVals[i];
 }
 const domfS = makeSampler(domH, domfVals);
 const assign = osm3d.makeHeightAssigner(dgmS, domS, domfS, bridgePolys, deckMed, maskFn);
