@@ -18,12 +18,12 @@
   ],
   "source_feed": "https://gdi.berlin.de/data/dgm1/atom/0.atom",
   "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2.0), (c) Geoportal Berlin",
-  "method": "rim-to-rim fill: per 1 m tangential bin, occluded cells are linearly interpolated across the hole (cross-normal) between the valid non-occluded cells of the bin; bins without bank cells fall back to the along-axis min profile",
+  "method": "canyon-centerline fill (local): per 1 m tangential bin, min of the 3x3-smoothed DGM over occluded + near-bank (d-extent + 25 m) cells, smoothed along t (7 m), occluded cells filled with min(raw, profile interp along t)",
   "hole_cells": 47872,
-  "max_adjacent_jump_inside_hole_m": 2.5665,
-  "p99_adjacent_jump_inside_hole_m": 0.33,
-  "max_boundary_jump_m": 13.3622,
-  "hole_fill_vs_raw_dgm_min_m": -12.082,
+  "max_adjacent_jump_inside_hole_m": 2.4431,
+  "p99_adjacent_jump_inside_hole_m": 0.2313,
+  "max_boundary_jump_m": 13.3676,
+  "hole_fill_vs_raw_dgm_min_m": -12.088,
   "hole_fill_vs_raw_dgm_max_m": 0.0,
-  "hole_fill_vs_raw_dgm_mean_abs_m": 2.071
+  "hole_fill_vs_raw_dgm_mean_abs_m": 2.091
 }

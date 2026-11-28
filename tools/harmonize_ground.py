@@ -4,13 +4,16 @@ The DGM under bridges is not robust (artifacts/dunes; the DOM is occluded by the
 deck). Neither a Laplace (harmonic) fill nor the bridge polygon's own axis is
 ideal: harmonic fills create dunes, and the bridge direction is only an
 approximation of the cut it spans. Instead, for each bridge polygon, work in
-bridge-axis coordinates (t tangential, d cross-normal). Every bridge-occluded
-cell is filled rim-to-rim: per 1 m tangential bin, linearly interpolated across
-the hole in the cross-normal direction between the non-occluded (valid) cells
-of the same bin (np.interp; bins without bank cells fall back to the along-axis
-cut-bottom min profile). Result: the ground under the bridge is continuous with
-the rim on both sides - no dunes, and no trench (a per-bin min over the whole bin
-would pick up distant low ground like the canal outside the polygon).
+bridge-axis coordinates (t tangential, d cross-normal) and find the cut/canyon
+under the bridge in the DGM itself: per 1 m tangential bin, the min of the
+3x3-smoothed DGM over the occluded cells of the bin plus the near-bank cells
+(within the polygon's cross-normal extent + 25 m). The profile is smoothed along
+t (7 m moving average) and every occluded cell is filled with
+min(raw cell, profile interpolated along t): valid raw ground (cutting floor
+where the DGM is intact) is kept, dune artifacts are clipped to the local canyon
+level, and the fill follows the canyon smoothly along the bridge. Distant low
+ground (the canal ~1.3 km away) is outside the occluded/near-bank cells of each
+bin, so it cannot cut a trench.
 
 Usage: python3 tools/harmonize_ground.py [in_base] [out_base]
 (defaults: dgm_friedenauer_bruecke -> dgm_canyon_friedenauer_bruecke)
@@ -62,46 +65,36 @@ def fill_poly(g, h, poly):
     from scipy.ndimage import uniform_filter
     gs = uniform_filter(np.where(valid, g, np.inf), size=3)
     tbin = np.round(t).astype(np.int64)
-    # near-bank cells only: within the polygon's cross-normal extent + margin, so
-    # distant low ground (canal/cuttings far outside the polygon) cannot cut a
-    # trench; the local min profile captures a real cutting passing under the bridge
+    # canyon profile ALONG the bridge axis, found in the DGM itself: per 1 m
+    # tangential bin, the min of the 3x3-smoothed DGM over the occluded cells of
+    # the bin (the cut under the bridge) AND over the near-bank cells (within the
+    # polygon's cross-normal extent + 25 m, so a cutting visible just outside the
+    # polygon is followed too). Distant low ground (the canal ~1.3 km away) is
+    # NOT in the bin's occluded/near-bank cells, so it cannot cut a trench.
     d_occ_max = float(np.abs(d[occ]).max()) if occ.any() else 0.0
-    bank_near = bank & (np.abs(d) <= d_occ_max + 25.0)
-    bb = tbin[bank_near]
-    vv = gs[bank_near]
+    near = bank & (np.abs(d) <= d_occ_max + 25.0)
+    src = occ | near
+    bb = tbin[src]
+    vv = gs[src]
     order = np.argsort(bb, kind='stable')
     bb = bb[order]
     vv = vv[order]
     uniq, first = np.unique(bb, return_index=True)
     prof_h = np.minimum.reduceat(vv, first) if len(uniq) else np.array([])
     prof_t = uniq.astype(np.float64)
-    # fill occluded cells RIM-TO-RIM: per 1 m tangential bin, linearly interpolate
-    # across the hole in the cross-normal direction between the non-occluded cells
-    # of the same bin. The ground under the bridge is then continuous with the rim
-    # (the raw DGM there is mostly valid; only scattered dune cells are replaced) -
-    # a per-bin MIN over the whole bin would grab distant low ground (canal /
-    # cuttings outside the polygon) and cut a trench under the bridge.
+    # smooth the cut-bottom profile along t (7 m moving average) so the fill is
+    # interpolated smoothly along the canyon, not per-bin steps
+    if len(prof_h) >= 3:
+        k = min(7, len(prof_h))
+        prof_h = np.convolve(prof_h, np.ones(k) / k, mode='same')
+    # fill occluded cells with min(raw cell, canyon profile interpolated along t):
+    # valid raw ground (e.g. the cutting floor where the DGM is intact) is kept,
+    # dune artifacts are clipped down to the local canyon level
     filled = g.copy()
-    bank_by_bin = {}
-    for r, c in np.argwhere(bank):
-        bank_by_bin.setdefault(int(tbin[r, c]), []).append((float(d[r, c]), float(gs[r, c])))
-    occ_by_bin = {}
-    for r, c in np.argwhere(occ):
-        occ_by_bin.setdefault(int(tbin[r, c]), []).append((r, c))
-    for b, cells in occ_by_bin.items():
-        pts = sorted(bank_by_bin.get(b, []))
-        if len(pts) >= 2:
-            dd = np.array([p[0] for p in pts])
-            vv2 = np.array([p[1] for p in pts])
-        else:
-            dd = vv2 = None
-        for r, c in cells:
-            rim = np.interp(d[r, c], dd, vv2) if dd is not None else np.inf
-            prof = np.interp(t[r, c], prof_t, prof_h) if len(prof_t) else np.inf
-            raw = g[r, c] if valid[r, c] else np.inf
-            # keep valid raw ground (e.g. a real cutting floor under the bridge),
-            # clip dune artifacts down to the rim/local level
-            filled[r, c] = min(raw, rim, prof)
+    if len(prof_t):
+        prof_at = np.interp(t[occ], prof_t, prof_h)
+        raw = np.where(valid[occ], g[occ], np.inf)
+        filled[occ] = np.minimum(raw, prof_at)
     return occ, filled
 
 
@@ -139,7 +132,7 @@ def main():
                 bjump = max(bjump, abs(u[r, c] - g[rr, cc]))
     diff = u[hole] - g[hole]
     metrics = {
-        'method': 'rim-to-rim fill: per 1 m tangential bin, occluded cells are linearly interpolated across the hole (cross-normal) between the valid non-occluded cells of the bin; bins without bank cells fall back to the along-axis min profile',
+        'method': 'canyon-centerline fill (local): per 1 m tangential bin, min of the 3x3-smoothed DGM over occluded + near-bank (d-extent + 25 m) cells, smoothed along t (7 m), occluded cells filled with min(raw, profile interp along t)',
         'hole_cells': int(hole.sum()),
         'max_adjacent_jump_inside_hole_m': round(jumps[-1], 4) if jumps else 0.0,
         'p99_adjacent_jump_inside_hole_m': round(jumps[int(0.99 * (len(jumps) - 1))], 4) if jumps else 0.0,

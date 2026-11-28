@@ -109,9 +109,9 @@ class TestBuildingsData(unittest.TestCase):
 
 
 class TestCanyonGround(unittest.TestCase):
-    """DGM with the bridge-occluded hole filled rim-to-rim (cross-normal
-    interpolation per tangential bin, clipped by raw/local-min):
-    tools/harmonize_ground.py -> data/dgm_canyon_friedenauer_bruecke.*"""
+    """DGM with the bridge-occluded hole filled along the local canyon
+    centerline (per-bin min over occluded+near-bank cells, smoothed along t,
+    clipped by raw): tools/harmonize_ground.py -> data/dgm_canyon_friedenauer_bruecke.*"""
 
     @classmethod
     def setUpClass(cls):
@@ -158,8 +158,9 @@ class TestCanyonGround(unittest.TestCase):
         self.assertLess(jumps[-1], 2.0, 'no large jump even next to the rough boundary')
 
     def test_no_trench_under_bridge(self):
-        # rim-to-rim fill: the ground under the bridge polygon must be continuous
-        # with the surrounding ground, NOT cut down to distant low ground (canal)
+        # canyon-centerline fill: the ground under the bridge polygon must be
+        # continuous with the surrounding ground, NOT cut down to distant low
+        # ground (canal ~1.3 km away)
         import heightfield as hf
         osm = hf.dedupe_areas(hf.load_osm())
         f = [x for x in osm['features'] if x['properties'].get('osm_id') == 396510718][0]
@@ -252,6 +253,35 @@ class TestRegionGrids(unittest.TestCase):
                 self.assertTrue(h['origin_x'] <= e < h['origin_x'] + h['ncols'] * h['cellsize']
                                 and h['origin_y'] <= n < h['origin_y'] + h['nrows'] * h['cellsize'],
                                 f'{name} must be inside the {name} region grid extent')
+
+    def test_region_canyon_follows_cut(self):
+        # the under-bridge fill must FOLLOW the canyon found in the DGM, not fill
+        # flat at rim level: bridge way/971098920 has a deep cut (~30 m) under
+        # part of its polygon (raw DGM min there is 30.3 m while the rim is ~38 m)
+        import heightfield as hf
+        _, u = load_grid('dgm_canyon_osm_region')
+        _, g = load_grid('dgm_osm_region')
+        osm = hf.dedupe_areas(hf.load_osm())
+        f = next(x for x in osm['features'] if x['properties'].get('osm_id') == 971098920)
+        poly = hf.project_ring(hf.geojson_rings(f)[0])
+        h = self.dgm_h
+        nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+        inside = []
+        for row in range(nr):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(nc):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if hf.point_in_poly(e, n, poly):
+                    inside.append((row * nc + col, g[row * nc + col]))
+        self.assertGreater(len(inside), 1000)
+        raw_min = min(v for _, v in inside)
+        fill_min = min(u[i] for i, _ in inside)
+        rim = [v for i, v in inside if g[i] > raw_min + 3.0]  # dune/rim cells
+        self.assertLess(raw_min, 32.0, 'precondition: a deep cut (~30 m) exists under bridge 971098920')
+        self.assertLess(fill_min, raw_min + 1.0,
+                        'the fill must follow the canyon down to the cut bottom under the bridge')
+        self.assertGreater(fill_min, raw_min - 8.0,
+                           'but not below the local cut (no trench from distant low ground)')
 
     def test_viewer_uses_region_grids(self):
         with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:
