@@ -204,7 +204,21 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    annotated surfaces/buildings = 15,199 benchmark cells) the unmasked DOM matches
    the DGM with median 0.02 m, p95 0.96 m; after filtering, |DOM−DGM| p95 = 0.80 m.
    **Buildings are kept**: 0.03 % of 70,624 building cells masked, unmasked building
-   cells sit at median 18.4 m DOM−DGM (97.9 % > 3 m). All heights are clamped to
+   cells sit at median 18.4 m DOM−DGM (97.9 % > 3 m).
+   **DOM → CNN → filtered elevations.** `tools/learn_cnn_height.py` trains the small
+   numpy CNN as a **regressor** on 9×9 m patches of (DOM−DGM, local std), target =
+   height above DGM (0 on ground, roof height on buildings); it is trained **only on
+   residential areas + building footprints** — ramps/bridges are held out and kept by
+   the protected-surface rule at write time. Architecture search by 3-fold CV RMSE:
+   current 2×conv+dense (8/8/16 filters) 2.30 m, wider (16/16/32) 2.82 m, bigger
+   11×11 patches 3.48 m → **no more layers needed; the current net wins**. Ships
+   `data/dom_cnn_height.bin` (float32 grid); CV RMSE 2.32 m, on residential ground
+   median |CNN−DGM| = 0.15 m. The viewer shows it as the "DOM filtered" terrain; OSM
+   default elevations use the strict rule-based filtered DOM (`domf_grid`), so ground
+   stays exactly at the DGM.
+   DGM and DOM have **zero offset**: identical grid (600×600 @ 1 m, origin
+   386757/5814001, EPSG:25833) and identical vertical datum (DHHN2016), so per-cell
+   DOM−DGM is a true height difference. All heights are clamped to
    `[DGM, maxDeckMedian + 3 m]`. The rendered mesh keeps the **original OSM
    vertices, unmodified and in order** (vertex→height 1:1). All other vertices get the
    **filtered DOM** (`domf`: strictly the DGM everywhere except protected surfaces,
@@ -243,9 +257,12 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
    defaults: left-drag orbits/rotates around the target, right-drag pans,
    mouse wheel zooms (dolly); middle-drag pans as well. Terrain radio: off /
-   DGM / DOM / **DOM filtered** (all masked cells black) / **DOM top-hat**
-   (SOTA morphological filter; detected cells black) — both show the filtered
-   elevation field. OSM surfaces use an
+   DGM / DOM / **DOM filtered (CNN elevations)** / **DOM top-hat**
+   (SOTA morphological filter) — the filtered views show the cleaned
+   surface in height colors (filtered cells are filled with the ground-level
+   elevation, not black): `domf` is the CNN output grid `data/dom_cnn_height.bin`
+   (DOM → CNN → filtered elevations, see below), `domth` is the top-hat-filtered
+   DOM. OSM surfaces use an
    **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
    fake "shadow") with a procedural **asphalt texture** (world-anchored UVs,
    4 m repeat, high-contrast noise, multiplied with the per-class vertex

@@ -1,0 +1,19 @@
+{
+  "model": "TinyCNN regression (conv3x3(8)->maxpool2->conv3x3(8)->dense16->dense1) on 9x9x2 patches (DOM-DGM, local std)",
+  "target": "height above DGM: 0 on ground (DGM), DOM-DGM on buildings (roof); ramps/bridges held out of training",
+  "cv_rmse_m": 2.3191,
+  "epochs_final": 14,
+  "train_cells": 50115,
+  "ground_residential_rmse_m": 1.4271,
+  "ground_residential_max_abs_m": 16.502,
+  "buildings_rmse_m": 0.0,
+  "heldout_ramps_bridges_raw_cnn_rmse_m": 2.0393,
+  "train_mask": "residential areas (DGM ground truth) + building footprints (roof height as target); ramps/bridges held out, kept by rule at write time",
+  "note": "absolute elevation grid; viewer uses it as the filtered-DOM terrain and OSM default elevation source",
+  "ncols": 600,
+  "nrows": 600,
+  "cellsize": 1.0,
+  "origin_x": 386757,
+  "origin_y": 5814001,
+  "nodata": -9999.0
+}

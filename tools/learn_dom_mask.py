@@ -116,13 +116,16 @@ class TinyCNN:
     """Small CNN on (N,9,9,C) patches: conv3x3(8)+relu -> maxpool2 -> conv3x3(8)+relu
     -> dense(16)+relu -> dense(1)+sigmoid. Adam, binary cross-entropy. Numpy only."""
 
-    def __init__(self, cin, seed=42):
+    def __init__(self, cin, seed=42, regress=False, nf1=8, nf2=8, nd=16, win=9):
+        self.regress = regress
+        self.nf1, self.nf2, self.nd = nf1, nf2, nd
+        fsize = (((win - 2) // 2) - 2) ** 2 * nf2  # flattened conv output size
         rng = np.random.default_rng(seed)
         self.p = {
-            'W1': rng.standard_normal((3, 3, cin, 8)) * 0.3, 'b1': np.zeros(8),
-            'W2': rng.standard_normal((3, 3, 8, 8)) * 0.3, 'b2': np.zeros(8),
-            'W3': rng.standard_normal((8, 16)) * 0.3, 'b3': np.zeros(16),
-            'W4': rng.standard_normal((16, 1)) * 0.3, 'b4': np.zeros(1),
+            'W1': rng.standard_normal((3, 3, cin, nf1)) * (3.0 / (9 * cin)) ** 0.5, 'b1': np.zeros(nf1),
+            'W2': rng.standard_normal((3, 3, nf1, nf2)) * (3.0 / (9 * nf1)) ** 0.5, 'b2': np.zeros(nf2),
+            'W3': rng.standard_normal((fsize, nd)) * (fsize ** 0.5) ** -1, 'b3': np.zeros(nd),
+            'W4': rng.standard_normal((nd, 1)) * (nd ** 0.5) ** -1, 'b4': np.zeros(1),
         }
         self.m = {k: np.zeros_like(v) for k, v in self.p.items()}
         self.v = {k: np.zeros_like(v) for k, v in self.p.items()}
@@ -161,7 +164,7 @@ class TinyCNN:
         arg, H, W = cache
         N, oh, ow, C = dout.shape
         flat = np.zeros((N, oh, ow, 4, C))
-        np.put_along_axis(flat, arg[:, :, :, None, :], dout[:, :, None, :], axis=3)
+        np.put_along_axis(flat, arg[:, :, :, None, :], dout[:, :, :, None, :], axis=3)
         region = flat.reshape(N, oh, ow, 2, 2, C).transpose(0, 1, 3, 2, 4, 5).reshape(N, oh * 2, ow * 2, C)
         dx = np.zeros((N, H, W, C))
         dx[:, :oh * 2, :ow * 2, :] = region
@@ -177,7 +180,7 @@ class TinyCNN:
         z3 = f @ self.p['W3'] + self.p['b3']
         a3 = np.maximum(z3, 0)
         z4 = a3 @ self.p['W4'] + self.p['b4']
-        prob = 1.0 / (1.0 + np.exp(-z4))
+        prob = z4 if self.regress else 1.0 / (1.0 + np.exp(-z4))
         return prob, (X, cols1, a1, pool_cache, cols2, a2, f, z3, a3)
 
     def fit(self, X, y, epochs=8, lr=0.01, batch=256):
@@ -192,7 +195,10 @@ class TinyCNN:
                 prob, cache = self._forward(xb)
                 Xc, cols1, a1, pool_cache, cols2, a2, f, z3, a3 = cache
                 n = len(idx)
-                dlogit = (prob - yb) / n
+                if self.regress:
+                    dlogit = 2.0 * (prob - yb) / n  # d MSE / d z4
+                else:
+                    dlogit = (prob - yb) / n
                 dW4 = a3.T @ dlogit
                 db4 = dlogit.sum(axis=0)
                 da3 = dlogit @ self.p['W4'].T
@@ -203,8 +209,8 @@ class TinyCNN:
                 da2 = df.reshape(a2.shape)
                 dz2 = da2 * (a2 > 0)
                 p2shape = (a1.shape[0], a1.shape[1] // 2, a1.shape[2] // 2, a1.shape[3])
-                _, dW2, db2 = self._conv_bwd(dz2, cols2, self.p['W2'], p2shape)
-                dp2 = self._pool_bwd(dz2, pool_cache)  # dz2 already carries the a2 relu mask
+                dp2_full, dW2, db2 = self._conv_bwd(dz2, cols2, self.p['W2'], p2shape)
+                dp2 = self._pool_bwd(dp2_full, pool_cache)
                 dz1 = dp2 * (a1 > 0)
                 _, dW1, db1 = self._conv_bwd(dz1, cols1, self.p['W1'], Xc.shape)
                 grads = {'W1': dW1, 'b1': db1, 'W2': dW2, 'b2': db2, 'W3': dW3, 'b3': db3, 'W4': dW4, 'b4': db4}
@@ -219,6 +225,8 @@ class TinyCNN:
 
     def predict_proba(self, X):
         prob, _ = self._forward(X)
+        if self.regress:
+            return prob.reshape(-1)
         return np.concatenate([1 - prob, prob], axis=1)
 
 

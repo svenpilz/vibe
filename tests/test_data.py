@@ -88,12 +88,42 @@ class TestHeightData(unittest.TestCase):
         for h in (self.dgm_h, self.dom_h):
             self.assertEqual(h['ncols'], 600)
             self.assertEqual(h['nrows'], 600)
+        # DGM and DOM share grid geometry and vertical datum -> zero offset,
+        # per-cell DOM-DGM is a true height difference
+        for k in ('ncols', 'nrows', 'cellsize', 'origin_x', 'origin_y', 'nodata'):
+            self.assertEqual(self.dgm_h[k], self.dom_h[k], f'DGM/DOM header mismatch on {k}')
+        self.assertIn('DHHN2016', self.dgm_h.get('value_convention', ''))
+        self.assertIn('DHHN2016', self.dom_h.get('value_convention', ''))
+        for h in (self.dgm_h, self.dom_h):
             self.assertEqual(h['cellsize'], 1.0)
             self.assertIn('25833', h['crs'])
         self.assertEqual(
             (self.dgm_h['origin_x'], self.dgm_h['origin_y']),
             (self.dom_h['origin_x'], self.dom_h['origin_y']),
         )
+
+    def test_cnn_height_grid(self):
+        import heightfield as hf
+        cnn_h, cnn = load_grid('dom_cnn_height')
+        for k in ('ncols', 'nrows', 'cellsize', 'origin_x', 'origin_y', 'nodata'):
+            self.assertEqual(cnn_h[k], self.dom_h[k], f'CNN grid header mismatch on {k}')
+        vals = [v for v in cnn if v != cnn_h['nodata']]
+        self.assertTrue(vals)
+        self.assertGreater(min(vals), 30.0)
+        self.assertLess(max(vals), 90.0)
+        # on ground-level residential cells the CNN elevations sit at the DGM
+        osm = hf.load_osm()
+        objects = hf.load_objects()
+        geom = hf.build_dom_mask((self.dom_h, self.dom), objects, (self.dgm_h, self.dgm), osm)
+        prot = hf.protected_surface_mask((self.dom_h, self.dom), (self.dgm_h, self.dgm), osm, geom)
+        res = hf.residential_road_mask(osm, self.dom_h, 3.0)
+        errs = sorted(abs(cnn[i] - self.dgm[i]) for i in range(len(res))
+                      if res[i] and not prot[i])
+        self.assertGreater(len(errs), 10000)
+        self.assertLess(errs[len(errs) // 2], 0.5,
+                        'CNN elevation on residential ground: median |cnn-dgm| must be small')
+        self.assertLess(errs[int(0.9 * (len(errs) - 1))], 2.0,
+                        'CNN elevation on residential ground: p90 |cnn-dgm| must be small')
 
     def test_heights_plausible(self):
         nodata = self.dgm_h['nodata']

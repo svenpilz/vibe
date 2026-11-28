@@ -125,12 +125,6 @@ function buildTerrain(name) {
         const cc = lut(v === h.nodata ? 0 : v);
         c = [cc[0] / 255, cc[1] / 255, cc[2] / 255];
       }
-      if (name === 'domf' && maskFn && maskFn(e, n)) {
-        c = [0, 0, 0];
-      }
-      if (name === 'domth' && tophatMaskGrid && maskAt(tophatMaskGrid.values, tophatMaskGrid.header, e, n)) {
-        c = [0, 0, 0];
-      }
       colors[i * 3] = c[0];
       colors[i * 3 + 1] = c[1];
       colors[i * 3 + 2] = c[2];
@@ -206,7 +200,7 @@ function rebuildOsm() {
   }
   scene.add(osmGroup);
   const terrainLabel = state.terrain === 'none' ? 'off'
-    : state.terrain === 'domf' ? `DOM filtered (height colors ${state.heightColors ? 'on' : 'off'})`
+    : state.terrain === 'domf' ? `DOM filtered - CNN elevations (height colors ${state.heightColors ? 'on' : 'off'})`
     : state.terrain === 'domth' ? `DOM top-hat (height colors ${state.heightColors ? 'on' : 'off'})`
     : `${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'})`;
   statusEl.textContent = `terrain ${terrainLabel} | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines}${nErrors ? ` | build errors ${nErrors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
@@ -257,7 +251,7 @@ function wireUi() {
 (async () => {
   try {
     wireUi();
-    const [dgm, dom, osmData, objData, learnedMask, tophatMask, protectedMask, vegMask, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dom, osmData, objData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_friedenauer_bruecke'),
       loadGrid('data/dom_friedenauer_bruecke'),
       loadJson('data/osm_friedenauer_bruecke.geojson'),
@@ -266,6 +260,7 @@ function wireUi() {
       loadU8('data/dom_tophat_mask'),
       loadU8('data/protected_mask'),
       loadU8('data/vegetation_mask'),
+      loadGrid('data/dom_cnn_height'),
       loadJson('data/raw/dom_height_lut.json'),
       loadJson('data/raw/dgm_height_lut.json'),
     ]);
@@ -303,8 +298,11 @@ function wireUi() {
         dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize)
         ? dom.values[i] : dgm.values[i];
     }
-    grids.domf = { header: dom.header, values: domfValues };
-    samplers.domf = makeSampler(grids.domf);
+    // strict rule-based filtered DOM feeds OSM default elevations; the CNN
+    // elevation grid (DOM -> CNN -> filtered elevations) is the terrain view
+    grids.domfStrict = { header: dom.header, values: domfValues };
+    samplers.domf = makeSampler(grids.domfStrict);
+    grids.domf = cnnHeight && cnnHeight.values ? cnnHeight : grids.domfStrict;
     luts.domf = luts.dom;
     bridgePolys = buildBridgePolys(osm);
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
