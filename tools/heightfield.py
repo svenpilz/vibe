@@ -33,6 +33,18 @@ def load_grid(name):
     return header, list(struct.unpack(f'<{n}f', raw))
 
 
+def load_grid_np(name):
+    """numpy zero-copy view of a grid (lazy numpy import; heightfield itself
+    stays stdlib-only for the viewer/tests). Returns (header, flat float32 ndarray)."""
+    import numpy as np
+    with open(os.path.join(DATA, f'{name}.json'), encoding='utf-8') as f:
+        header = json.load(f)
+    with open(os.path.join(DATA, f'{name}.bin'), 'rb') as f:
+        arr = np.frombuffer(f.read(), dtype='<f4')
+    assert len(arr) == header['ncols'] * header['nrows']
+    return header, arr
+
+
 def load_osm():
     with open(os.path.join(DATA, 'osm_friedenauer_bruecke.geojson'), encoding='utf-8') as f:
         return json.load(f)
@@ -43,11 +55,19 @@ def load_objects():
         return json.load(f)
 
 
-def load_learned_mask():
+def io_names(arg=None):
+    """(dom_base, dgm_base, out_suffix) for the offline pipeline: default is the
+    600x600 bridge window, 'region' is the whole-OSM-region grids."""
+    if arg == 'region':
+        return 'dom_osm_region', 'dgm_osm_region', '_osm_region'
+    return 'dom_friedenauer_bruecke', 'dgm_friedenauer_bruecke', ''
+
+
+def load_learned_mask(name='dom_object_mask'):
     """Learned object mask (tools/learn_dom_mask.py): uint8 grid, 1 = predicted object bump."""
-    with open(os.path.join(DATA, 'dom_object_mask.json'), encoding='utf-8') as f:
+    with open(os.path.join(DATA, name + '.json'), encoding='utf-8') as f:
         header = json.load(f)
-    with open(os.path.join(DATA, 'dom_object_mask.bin'), 'rb') as f:
+    with open(os.path.join(DATA, name + '.bin'), 'rb') as f:
         raw = f.read()
     n = header['ncols'] * header['nrows']
     assert len(raw) == n
@@ -103,11 +123,11 @@ def vegetation_polys():
     return polys
 
 
-def load_tophat_mask():
+def load_tophat_mask(name='dom_tophat_mask'):
     """Multi-scale morphological top-hat object mask (tools/learn_tophat_mask.py)."""
-    with open(os.path.join(DATA, 'dom_tophat_mask.json'), encoding='utf-8') as f:
+    with open(os.path.join(DATA, name + '.json'), encoding='utf-8') as f:
         header = json.load(f)
-    with open(os.path.join(DATA, 'dom_tophat_mask.bin'), 'rb') as f:
+    with open(os.path.join(DATA, name + '.bin'), 'rb') as f:
         raw = f.read()
     n = header['ncols'] * header['nrows']
     assert len(raw) == n
@@ -119,7 +139,8 @@ CROWN_DIFF_M = 2.0        # DOM-DGM >= this counts as crown/vegetation cell
 RAMP_LINE_BUFFER_M = 7.0  # buffer around ramp lines that counts as protected surface
 
 
-def combined_dom_mask(dom_grid, objects, dgm_grid=None, osm=None):
+def combined_dom_mask(dom_grid, objects, dgm_grid=None, osm=None,
+                      learned_name='dom_object_mask', tophat_name='dom_tophat_mask'):
     """Geometric lamp/tree mask (with DOM-derived crown expansion) OR learned
     object mask OR top-hat object mask, PLUS object spikes standing ON protected
     surfaces (lamps/trees on a deck or embankment, relative to the local surface
@@ -129,8 +150,8 @@ def combined_dom_mask(dom_grid, objects, dgm_grid=None, osm=None):
     Result: the filtered DOM equals the DGM everywhere except on annotated
     structures, and on structures only their surface (no lamp/tree spikes)."""
     geom = build_dom_mask(dom_grid, objects, dgm_grid=dgm_grid, osm=osm)
-    _, learned = load_learned_mask()
-    _, tophat = load_tophat_mask()
+    _, learned = load_learned_mask(learned_name)
+    _, tophat = load_tophat_mask(tophat_name)
     combined = bytearray(a | b | c for a, b, c in zip(geom, learned, tophat))
     if dgm_grid is not None and osm is not None:
         h, domv = dom_grid

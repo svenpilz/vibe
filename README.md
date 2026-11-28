@@ -88,6 +88,8 @@ hover readout lets you compare DGM/DOM per point.
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
 | `dgm_canyon_friedenauer_bruecke.json` + `.bin` | DGM1 with the bridge-occluded hole filled along the cut/canyon centerline (`tools/harmonize_ground.py`; the raw DGM is broken under the bridge) — used for the ground layer and under-bridge features |
 | `dgm_osm_region.json` + `.bin`, `dom_osm_region.json` + `.bin` | DGM1/DOM1 for the **whole OSM data region** (3443×2080 cells @ 1 m, origin 386610/5813713, covering the OSM bbox incl. S Schöneberg + Innsbrucker Platz, `tools/fetch_height_region.py`), 100% tile coverage — the viewer renders from these region grids |
+| `dgm_canyon_osm_region.*`, `protected_mask_osm_region.*`, `vegetation_mask_osm_region.*`, `dom_tophat_mask_osm_region.*`, `dom_object_mask_osm_region.*`, `dom_cnn_height_osm_region.*`, `dom_train_target_osm_region.*` | the **whole filter/CNN pipeline run on the region grids** (tools called with the `region` arg): canyon-filled DGM, protected/vegetation/top-hat/learned masks, CNN filtered-DOM grid and training-target grid, all region-sized — so the filtered DOM (not the raw DGM) drives elevations over the whole scene |
+| `dgm_canyon_friedenauer_bruecke.*`, `protected_mask.*`, `vegetation_mask.*`, `dom_tophat_mask.*`, `dom_object_mask.*`, `dom_cnn_height.*`, `dom_train_target.*` | same pipeline on the 600×600 bridge window (kept for the offline tests/stress checks) |
 | `raw/` | Unfiltered OSM bbox XML, filtered OSM XML, Atom feed snapshots (provenance) |
 
 Sources and licenses:
@@ -101,8 +103,11 @@ Re-fetch everything (stdlib only):
 python3 tools/fetch_osm.py --refresh  # OSM API (tiled on the 50k-node cap) -> data/raw + data/*.geojson
 python3 tools/fetch_height.py         # GDI Atom feeds -> 2 km tiles -> cropped 600x600 grids -> data/*.bin/.json
 python3 tools/fetch_height_region.py  # same tiles, whole OSM region -> data/*_osm_region.{bin,json}
-python3 tools/harmonize_ground.py dgm_osm_region dgm_canyon_osm_region  # canyon-centerline fill -> data/dgm_canyon_*
+python3 tools/harmonize_ground.py dgm_osm_region dgm_canyon_osm_region  # canyon-centerline fill -> data/dgm_canyon_osm_region_*
 python3 tools/extract_buildings.py    # raw bbox XML -> data/osm_buildings_*.geojson (incl. building:part)
+# filter/CNN pipeline: default = 600x600 window, "region" = whole OSM region (what the viewer loads)
+python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.py region \
+  && python3 tools/learn_dom_mask.py region && python3 tools/learn_cnn_height.py region
 ```
 
 ## DGM vs DOM
@@ -249,9 +254,21 @@ python3 tools/extract_buildings.py    # raw bbox XML -> data/osm_buildings_*.geo
    RMSE 0.12 m, max 1.0 m; buildings RMSE 0.0; held-out ramps/bridges raw CNN
    RMSE 1.26 m) plus
    `data/dom_train_target.bin` (the absolute training-target grid, shown by the
-   `domt` terrain radio). The viewer shows the CNN grid as the "DOM filtered"
-   terrain; OSM default elevations currently use the training-target grid
-   (`dom_train_target.bin`) until the CNN view is preferred.
+   `domt` terrain radio). The same pipeline is run **region-wide**
+   (`*_osm_region.*` outputs, tools called with the `region` arg), and the viewer
+   loads those: the `domf` terrain and the OSM default elevations use the
+   **region-wide CNN filtered-DOM grid** (`dom_cnn_height_osm_region`) over the
+   whole scene — not the raw DGM outside the bridge window. For the region run the
+   CNN is **trained only on the original 600×600 window** (the labeled detail
+   area; rows 288..888, cols 147..747 of the region grid) and then applied to all
+   7.1 M region cells **tile-wise in overlapping 256×256 tiles with a 5-cell halo**
+   (patches gathered from sliding-window views, so tile edges see full context —
+   no quality trade, bounded memory). Region metrics: CV RMSE 1.91 m, residential
+   ground RMSE 0.20 m (region-wide, i.e. generalized outside the training window),
+   buildings RMSE 0.0, held-out ramps/bridges raw CNN RMSE 2.13 m. The 7×7 m
+   tabular features are computed with O(N) scipy filters instead of sliding-window
+   temporaries (a full-grid window temporary would be GBs on the region grid;
+   verified numerically identical on the window).
    DGM and DOM have **zero offset**: identical grid (600×600 @ 1 m, origin
    386757/5814001, EPSG:25833) and identical vertical datum (DHHN2016), so per-cell
    DOM−DGM is a true height difference. All heights are clamped to
@@ -332,10 +349,11 @@ python3 tools/extract_buildings.py    # raw bbox XML -> data/osm_buildings_*.geo
    DGM / DOM / **DOM filtered (CNN elevations)** / **DOM top-hat**
    (SOTA morphological filter) / **CNN training target** — the filtered views
    show the cleaned surface in height colors (filtered cells are filled with
-   the ground-level elevation, not black): `domf` is the CNN output grid
-   `data/dom_cnn_height.bin` (DOM → CNN → filtered elevations, see below),
-   `domth` is the top-hat-filtered DOM, `domt` is the regression target grid
-   `data/dom_train_target.bin` (DGM + spike-cleaned DOM on protected surfaces).
+   the ground-level elevation, not black): `domf` is the region-wide CNN output
+   grid `data/dom_cnn_height_osm_region.bin` (DOM → CNN → filtered elevations,
+   see below), `domth` is the region-wide top-hat-filtered DOM, `domt` is the
+   region-wide regression target grid `data/dom_train_target_osm_region.bin`
+   (DGM + spike-cleaned DOM on protected surfaces).
    OSM surfaces use an
    **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
    fake "shadow") with a procedural **asphalt texture** (world-anchored UVs,

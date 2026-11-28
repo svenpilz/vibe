@@ -225,11 +225,71 @@ class TestRegionGrids(unittest.TestCase):
             main_js = f.read()
         for name in ('dgm_osm_region', 'dom_osm_region', 'dgm_canyon_osm_region'):
             self.assertIn(f'data/{name}', main_js, f'viewer must load the region grid {name}')
+        # the whole scene must run on the region-wide filtered DOM (masks + CNN),
+        # not on the raw DGM outside the 600x600 window
+        for name in ('protected_mask_osm_region', 'vegetation_mask_osm_region',
+                     'dom_object_mask_osm_region', 'dom_tophat_mask_osm_region',
+                     'dom_cnn_height_osm_region', 'dom_train_target_osm_region'):
+            self.assertIn(f'data/{name}', main_js, f'viewer must load the region-wide pipeline output {name}')
+        self.assertNotIn('stamp(', main_js, 'viewer must not stamp window grids into the region any more')
         hh, hv = load_grid('dgm_canyon_osm_region')
         self.assertEqual((hh['ncols'], hh['nrows']), (self.dgm_h['ncols'], self.dgm_h['nrows']))
         self.assertGreater(hh['hole_cells'], 1000)
         self.assertLess(hh['p99_adjacent_jump_inside_hole_m'], 1.0,
                         'region canyon fill must be smooth inside the hole (33 bridges, more diverse cuts than the window)')
+
+
+class TestRegionPipeline(unittest.TestCase):
+    """Region-wide mask/CNN outputs (tools run with the 'region' arg):
+    protected/vegetation/top-hat/learned masks + CNN height + training target,
+    all covering the full OSM region grid - the viewer renders from these."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dom_h = load_json('dom_osm_region.json')
+        cls.names = ('protected_mask_osm_region', 'vegetation_mask_osm_region',
+                     'dom_tophat_mask_osm_region', 'dom_object_mask_osm_region')
+
+    def test_region_masks_cover_region(self):
+        n = self.dom_h['ncols'] * self.dom_h['nrows']
+        for name in self.names:
+            h = load_json(f'{name}.json')
+            with open(os.path.join(DATA, f'{name}.bin'), 'rb') as f:
+                raw = f.read()
+            self.assertEqual(len(raw), n, f'{name}: bin size mismatch')
+            self.assertEqual((h['ncols'], h['nrows'], h['origin_x'], h['origin_y']),
+                             (self.dom_h['ncols'], self.dom_h['nrows'],
+                              self.dom_h['origin_x'], self.dom_h['origin_y']),
+                             f'{name} must align with the region grid')
+            cells = sum(raw)
+            self.assertGreater(cells, 1000, f'{name} suspiciously small')
+
+    def test_region_cnn_and_target_grids(self):
+        for name in ('dom_cnn_height_osm_region', 'dom_train_target_osm_region'):
+            h, vals = load_grid(name)
+            self.assertEqual((h['ncols'], h['nrows'], h['origin_x'], h['origin_y']),
+                             (self.dom_h['ncols'], self.dom_h['nrows'],
+                              self.dom_h['origin_x'], self.dom_h['origin_y']),
+                             f'{name} must align with the region grid')
+            good = [v for v in vals if v != h['nodata']]
+            self.assertEqual(len(good), len(vals), f'{name} region must be fully covered')
+            self.assertTrue(all(20 < v < 120 for v in good), f'{name} region heights plausible')
+
+    def test_region_cnn_is_filtered_not_raw_dom(self):
+        # off protected surfaces the CNN grid must sit close to the DGM
+        # (filtered DOM ~ DGM on ground), i.e. it must NOT equal the raw DOM
+        # on the many tree/lamp cells
+        _, dom = load_grid('dom_osm_region')
+        _, dgm = load_grid('dgm_osm_region')
+        _, cnn = load_grid('dom_cnn_height_osm_region')
+        with open(os.path.join(DATA, 'protected_mask_osm_region.bin'), 'rb') as f:
+            prot = f.read()
+        n = self.dom_h['ncols'] * self.dom_h['nrows']
+        off = [i for i in range(0, n, 97) if not prot[i] and dom[i] - dgm[i] >= 2.0]
+        self.assertGreater(len(off), 1000, 'need many object cells off protected surfaces')
+        close = sum(1 for i in off if abs(cnn[i] - dgm[i]) <= 1.0)
+        self.assertGreaterEqual(close / len(off), 0.9,
+                                'off protected surfaces the CNN filtered DOM must fall back near the DGM on object cells')
 
 
 class TestOsmData(unittest.TestCase):

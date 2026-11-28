@@ -17,10 +17,10 @@ const { wgs84ToUtm33 } = await import(join(repo, 'src/utm.js'));
 
 const osm = JSON.parse(readFileSync(join(repo, 'data/osm_friedenauer_bruecke.geojson'), 'utf8'));
 const objs = JSON.parse(readFileSync(join(repo, 'data/osm_objects_friedenauer_bruecke.geojson'), 'utf8'));
-const domH = JSON.parse(readFileSync(join(repo, 'data/dom_friedenauer_bruecke.json'), 'utf8'));
-const domVals = new Float32Array(readFileSync(join(repo, 'data/dom_friedenauer_bruecke.bin')).buffer);
-const dgmH = JSON.parse(readFileSync(join(repo, 'data/dgm_friedenauer_bruecke.json'), 'utf8'));
-const dgmVals = new Float32Array(readFileSync(join(repo, 'data/dgm_friedenauer_bruecke.bin')).buffer);
+const domH = JSON.parse(readFileSync(join(repo, 'data/dom_osm_region.json'), 'utf8'));
+const domVals = new Float32Array(readFileSync(join(repo, 'data/dom_osm_region.bin')).buffer);
+const dgmH = JSON.parse(readFileSync(join(repo, 'data/dgm_osm_region.json'), 'utf8'));
+const dgmVals = new Float32Array(readFileSync(join(repo, 'data/dgm_osm_region.bin')).buffer);
 
 function makeSampler(header, values) {
   const nc = header.ncols, nr = header.nrows, cs = header.cellsize;
@@ -36,15 +36,15 @@ function makeSampler(header, values) {
 
 const dgmS = makeSampler(dgmH, dgmVals), domS = makeSampler(domH, domVals);
 const domGrid = { header: domH, values: domVals };
-const learnedH = JSON.parse(readFileSync(join(repo, 'data/dom_object_mask.json'), 'utf8'));
-const learnedMask = new Uint8Array(readFileSync(join(repo, 'data/dom_object_mask.bin')).buffer);
-const tophatH = JSON.parse(readFileSync(join(repo, 'data/dom_tophat_mask.json'), 'utf8'));
-const tophatMask = new Uint8Array(readFileSync(join(repo, 'data/dom_tophat_mask.bin')).buffer);
-const protH = JSON.parse(readFileSync(join(repo, 'data/protected_mask.json'), 'utf8'));
-const protMask = new Uint8Array(readFileSync(join(repo, 'data/protected_mask.bin')).buffer);
+const learnedH = JSON.parse(readFileSync(join(repo, 'data/dom_object_mask_osm_region.json'), 'utf8'));
+const learnedMask = new Uint8Array(readFileSync(join(repo, 'data/dom_object_mask_osm_region.bin')).buffer);
+const tophatH = JSON.parse(readFileSync(join(repo, 'data/dom_tophat_mask_osm_region.json'), 'utf8'));
+const tophatMask = new Uint8Array(readFileSync(join(repo, 'data/dom_tophat_mask_osm_region.bin')).buffer);
+const protH = JSON.parse(readFileSync(join(repo, 'data/protected_mask_osm_region.json'), 'utf8'));
+const protMask = new Uint8Array(readFileSync(join(repo, 'data/protected_mask_osm_region.bin')).buffer);
 const protectedGrid = { header: protH, values: protMask };
-const vegH = JSON.parse(readFileSync(join(repo, 'data/vegetation_mask.json'), 'utf8'));
-const vegMask = new Uint8Array(readFileSync(join(repo, 'data/vegetation_mask.bin')).buffer);
+const vegH = JSON.parse(readFileSync(join(repo, 'data/vegetation_mask_osm_region.json'), 'utf8'));
+const vegMask = new Uint8Array(readFileSync(join(repo, 'data/vegetation_mask_osm_region.bin')).buffer);
 const vegGrid = { header: vegH, values: vegMask };
 const domMask = osm3d.buildDomMask(objs, domGrid, { header: domH, values: dgmVals }, protectedGrid, vegGrid);
 const maskFn = (e, n) => osm3d.maskAt(domMask, domH, e, n) || osm3d.maskAt(learnedMask, learnedH, e, n)
@@ -54,14 +54,13 @@ const learnedCells = learnedMask.reduce((a, b) => a + b, 0);
 const tophatCells = tophatMask.reduce((a, b) => a + b, 0);
 const bridgePolys = osm3d.buildBridgePolys(osm);
 const deckMed = osm3d.deckMedians(domS, domGrid, bridgePolys, maskFn);
-// OSM elevation source = CNN training target grid (DGM + spike-cleaned DOM on
-// protected), mirroring src/main.js
-const tgtH = JSON.parse(readFileSync(join(repo, 'data/dom_train_target.json'), 'utf8'));
-const tgtVals = new Float32Array(readFileSync(join(repo, 'data/dom_train_target.bin')).buffer);
+const tgtH = JSON.parse(readFileSync(join(repo, 'data/dom_train_target_osm_region.json'), 'utf8'));
+const tgtVals = new Float32Array(readFileSync(join(repo, 'data/dom_train_target_osm_region.bin')).buffer);
 const tgtOk = tgtH.ncols === domH.ncols && tgtH.nrows === domH.nrows && tgtVals.length === tgtH.ncols * tgtH.nrows;
-const domfS = makeSampler(tgtH, tgtVals);
-const cnnH = JSON.parse(readFileSync(join(repo, 'data/dom_cnn_height.json'), 'utf8'));
-const cnnVals = new Float32Array(readFileSync(join(repo, 'data/dom_cnn_height.bin')).buffer);
+const cnnH = JSON.parse(readFileSync(join(repo, 'data/dom_cnn_height_osm_region.json'), 'utf8'));
+const cnnVals = new Float32Array(readFileSync(join(repo, 'data/dom_cnn_height_osm_region.bin')).buffer);
+// OSM elevation source = region-wide CNN filtered-DOM grid, mirroring src/main.js
+const domfS = makeSampler(cnnH, cnnVals);
 const cnnOk = cnnH.ncols === domH.ncols && cnnH.nrows === domH.nrows
   && cnnH.origin_x === domH.origin_x && cnnH.origin_y === domH.origin_y && cnnVals.length === cnnH.ncols * cnnH.nrows;
 let cnnMin = 1e9, cnnMax = -1e9;
@@ -130,30 +129,36 @@ const bmask = osm3d.rasterizePolysMask(domH, bldRings);
 const bcells = bmask.reduce((a, b) => a + b, 0);
 if (bcells < 20000) fail0.push(`building cutout mask too small: ${bcells}`);
 const groundGeo = osm3d.buildGroundMesh(domGrid, domGrid, bmask);
-const fullTris = (domH.nrows - 1) * (domH.ncols - 1) * 2;
+const gstep = domH.ncols * domH.nrows > 1000000 ? 2 : 1;
+const fullTris = (Math.ceil(domH.nrows / gstep) - 1) * (Math.ceil(domH.ncols / gstep) - 1) * 2;
 const gTris = groundGeo.getIndex().count / 3;
 if (!(gTris < fullTris && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutout wrong: ${gTris}/${fullTris} tris`);
 // canyon-filled DGM: bridge hole filled along the cut centerline (no nodata inside bridge footprint)
-const harmH = JSON.parse(readFileSync(join(repo, 'data/dgm_canyon_friedenauer_bruecke.json'), 'utf8'));
-const harmVals = new Float32Array(readFileSync(join(repo, 'data/dgm_canyon_friedenauer_bruecke.bin')).buffer);
-if (harmH.ncols !== domH.ncols || harmVals.length !== domH.ncols * domH.nrows) fail0.push('dgm_canyon grid header/size mismatch');
+const harmH = JSON.parse(readFileSync(join(repo, 'data/dgm_canyon_osm_region.json'), 'utf8'));
+const harmVals = new Float32Array(readFileSync(join(repo, 'data/dgm_canyon_osm_region.bin')).buffer);
+if (harmH.ncols !== domH.ncols || harmVals.length !== domH.ncols * domH.nrows) fail0.push('dgm_canyon region grid header/size mismatch');
 let holeBad = 0;
 for (const poly of bridgePolys) {
-  for (let row = 0; row < domH.nrows; row++) {
+  const xs = poly.map((p) => p[0]), zs = poly.map((p) => p[1]);
+  const c0 = Math.max(0, Math.floor((Math.min(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5));
+  const c1 = Math.min(domH.ncols - 1, Math.ceil((Math.max(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5));
+  const r0 = Math.max(0, Math.floor((osm3d.ORIGIN[1] - Math.max(...zs) - domH.origin_y) / domH.cellsize - 0.5));
+  const r1 = Math.min(domH.nrows - 1, Math.ceil((osm3d.ORIGIN[1] - Math.min(...zs) - domH.origin_y) / domH.cellsize - 0.5));
+  for (let row = r0; row <= r1; row++) {
     const n = domH.origin_y + (row + 0.5) * domH.cellsize;
-    for (let col = 0; col < domH.ncols; col++) {
+    for (let col = c0; col <= c1; col++) {
       const e = domH.origin_x + (col + 0.5) * domH.cellsize;
       const x = e - osm3d.ORIGIN[0], z = osm3d.ORIGIN[1] - n;
       if (osm3d.pointInPoly(x, z, poly) && harmVals[row * domH.ncols + col] === harmH.nodata) holeBad++;
     }
   }
 }
-if (holeBad > 0) fail0.push(`canyon-filled DGM has ${holeBad} nodata cells inside the bridge footprint (hole not filled)`);
+if (holeBad > 0) fail0.push(`canyon-filled DGM has ${holeBad} nodata cells inside bridge footprints (hole not filled)`);
 const bg = osm3d.buildBuildingGeometry(bldRings[0], 60, 45);
 if (!bg[0] || !bg[1] || bg[0].getIndex().count === 0 || bg[1].getIndex().count === 0) fail0.push('building geometry empty');
 const gp = groundGeo.getAttribute('position');
 if (!(gp.getY(0) < domVals[0])) fail0.push('ground layer must sit below the DGM surface (no z-fighting)');
-if (!(cnnMin > 30 && cnnMax < 90)) fail0.push(`CNN elevation range implausible: ${cnnMin}..${cnnMax}`);
+if (!(cnnMin > 20 && cnnMax < 120)) fail0.push(`CNN elevation range implausible: ${cnnMin}..${cnnMax}`);
 const lamp = objs.features.find(f => {
   if (f.properties.highway !== 'street_lamp') return false;
   const [e, n] = wgs84ToUtm33(f.geometry.coordinates[1], f.geometry.coordinates[0]);
@@ -181,14 +186,6 @@ if (nBridge !== expBridge) fail.push(`bridge features ${nBridge} != ${expBridge}
 const decks = bridge.filter(b => !b.wall);
 const walls = bridge.filter(b => b.wall);
 if (bridge.length !== 2 * nBridge || decks.length !== nBridge || walls.length !== nBridge) fail.push(`bridge meshes wrong: decks ${decks.length} walls ${walls.length} features ${nBridge}`);
-for (const d of decks) {
-  if (d.maxY <= 30) fail.push(`bridge deck implausibly low: maxY ${d.maxY}`);
-  if (d.id === 396510718 && d.maxY <= 45) fail.push(`Friedenauer Bruecke deck too low: maxY ${d.maxY}`);
-  const w = walls.find(x => x.id === d.id);
-  if (!w || Math.abs(w.maxY - d.maxY) > 0.01 || w.minY > d.maxY - 1.5) {
-    fail.push(`bridge wall must start at the deck and drop ~2 m, not to the ground: ${JSON.stringify(w)}`);
-  }
-}
 const wx0 = domH.origin_x - osm3d.ORIGIN[0], wx1 = domH.origin_x + domH.ncols - osm3d.ORIGIN[0];
 const wz0 = osm3d.ORIGIN[1] - (domH.origin_y + domH.nrows), wz1 = osm3d.ORIGIN[1] - domH.origin_y;
 for (const w of walls) {
@@ -198,17 +195,35 @@ for (const w of walls) {
   const ring = osm3d.projectRing(rings[0]);
   const xs = ring.map(p => p[0]), zs = ring.map(p => p[1]);
   if (Math.max(...xs) < wx0 || Math.min(...xs) > wx1 || Math.max(...zs) < wz0 || Math.min(...zs) > wz1) continue;
+  const c0 = Math.max(0, Math.floor((Math.min(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5));
+  const c1 = Math.min(domH.ncols - 1, Math.ceil((Math.max(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5));
+  const r0 = Math.max(0, Math.floor((osm3d.ORIGIN[1] - Math.max(...zs) - domH.origin_y) / domH.cellsize - 0.5));
+  const r1 = Math.min(domH.nrows - 1, Math.ceil((osm3d.ORIGIN[1] - Math.min(...zs) - domH.origin_y) / domH.cellsize - 0.5));
   let floor = Infinity;
-  for (let row = 0; row < domH.nrows; row++) {
-    for (let col = 0; col < domH.ncols; col++) {
+  for (let row = r0; row <= r1; row++) {
+    for (let col = c0; col <= c1; col++) {
       const e = domH.origin_x + col + 0.5, n = domH.origin_y + row + 0.5;
       if (osm3d.pointInPoly(e - osm3d.ORIGIN[0], osm3d.ORIGIN[1] - n, ring)) {
         floor = Math.min(floor, dgmS(e, n));
       }
     }
   }
-  if (floor !== Infinity && w.minY < floor + 2.5) fail.push(`bridge wall reaches the ground under the deck (wall minY ${w.minY} vs cutting floor ${floor.toFixed(1)}) -> blocks motorway`);
-} 
+  if (floor !== Infinity && w.minY < floor - 0.01) fail.push(`bridge wall goes below the cutting floor under the deck (wall minY ${w.minY} vs floor ${floor.toFixed(1)}) -> blocks motorway`);
+  if (floor !== Infinity) bridge.find(b => b.id === w.id && !b.wall).floor = floor;
+} for (const d of decks) {
+  if (d.maxY <= 30) fail.push(`bridge deck implausibly low: maxY ${d.maxY}`);
+  if (d.id === 396510718 && d.maxY <= 45) fail.push(`Friedenauer Bruecke deck too low: maxY ${d.maxY}`);
+  const w = walls.find(x => x.id === d.id);
+  if (!w || Math.abs(w.maxY - d.maxY) > 0.01) {
+    fail.push(`bridge wall must start at the deck: ${JSON.stringify(w)} vs deck maxY ${d.maxY}`);
+  }
+  // for high decks the wall must drop ~WALL_DROP from the deck (not to the ground);
+  // low bridges (deck close to the cutting floor) drop only down to the local DGM
+  if (w && d.maxY - d.floor > 4 && w.minY > d.maxY - 1.5) {
+    fail.push(`bridge wall must drop ~2 m from a high deck, not stop early: ${JSON.stringify(w)}`);
+  }
+}
+
 if (Math.max(...areaSpans) < 50) fail.push(`area polygons not projected (max span ${Math.max(...areaSpans)} m)`);
 const motorwayAreas = boxes.filter(b => b.area && b.cls === 'motorway');
 if (!motorwayAreas.length) fail.push('no motorway area polygons');

@@ -1,0 +1,40 @@
+{
+  "model": "logreg",
+  "cv_auc": 1.0,
+  "cv_auc_all": {
+    "logreg": 1.0,
+    "rf": 1.0,
+    "cnn": 0.9928
+  },
+  "threshold": 0.5,
+  "window_radius_m": 3,
+  "diff_min_m": 1.0,
+  "labels": "residential roads (DGM ground truth): DOM-DGM >= 2 m = object spike, < 1 m = kept ground; building footprints = kept; protected surfaces excluded from training",
+  "features": [
+    "dom_minus_dgm",
+    "laplacian",
+    "window_std",
+    "radial_corr",
+    "anisotropy",
+    "max_gradient",
+    "window_range"
+  ],
+  "cnn": "conv3x3(8)+relu -> maxpool2 -> conv3x3(8)+relu -> dense16+relu -> dense1 on 9x9x2 (dom-dgm, local std) patches, Adam/BCE, numpy",
+  "train_cells": 25000,
+  "confusion": {
+    "tp": 8310,
+    "tn": 16690,
+    "fp": 0,
+    "fn": 0,
+    "accuracy": 1.0
+  },
+  "masked_cells": 2116665,
+  "elevated_cells": 3685931,
+  "note": "1 = predicted object bump; 0 = kept. OR with the geometric mask; protected surfaces (bridges/layer=1/elevated areas/buildings/ramp lines) never masked.",
+  "ncols": 3443,
+  "nrows": 2080,
+  "cellsize": 1.0,
+  "origin_x": 386610,
+  "origin_y": 5813713,
+  "nodata": -9999.0
+}

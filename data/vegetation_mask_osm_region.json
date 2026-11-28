@@ -1,0 +1,10 @@
+{
+  "cells": 908956,
+  "note": "1 = inside a vegetation landuse polygon (garden/scrub/wood/park/grass/...); canopy cells (DOM-DGM >= 2 m) there are masked out of the DOM",
+  "ncols": 3443,
+  "nrows": 2080,
+  "cellsize": 1.0,
+  "origin_x": 386610,
+  "origin_y": 5813713,
+  "nodata": -9999.0
+}

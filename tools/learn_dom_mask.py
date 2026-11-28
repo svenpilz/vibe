@@ -44,55 +44,64 @@ GROUND_DIFF = 1.0  # ...and < this is flat ground (label)
 
 
 def load_grid_np(name):
-    h, vals = hf.load_grid(name)
-    arr = np.array(vals, dtype=np.float64).reshape(h['nrows'], h['ncols'])
+    h, vals = hf.load_grid_np(name)
+    arr = vals.astype(np.float64).reshape(h['nrows'], h['ncols'])
     return h, arr
 
 
 def features(dom, dgm, nodata):
-    nr, nc = dom.shape
-    win = np.lib.stride_tricks.sliding_window_view(dom, (2 * R + 1, 2 * R + 1))
-    c = win.shape[2] // 2
-    mean = win.mean(axis=(2, 3))
-    std = win.std(axis=(2, 3))
-    rng = win.max(axis=(2, 3)) - win.min(axis=(2, 3))
-    yy, xx = np.mgrid[-c:2 * R + 1 - c, -c:2 * R + 1 - c]
+    """7x7 m window features per cell, computed with O(N) scipy filters instead of
+    sliding-window temporaries (a full-grid (N,7,7) temporary would be GBs on the
+    3443x2080 region grid). All outputs are sliced to the inner [R:-R] grid, exactly
+    like the previous sliding-window implementation."""
+    from scipy.ndimage import uniform_filter, maximum_filter, minimum_filter, correlate
+    win = 2 * R + 1
+    c = R
+    mean = uniform_filter(dom, size=win, mode='nearest')
+    std = np.sqrt(np.maximum(uniform_filter(dom * dom, size=win, mode='nearest') - mean * mean, 0.0))
+    rng = maximum_filter(dom, size=win, mode='nearest') - minimum_filter(dom, size=win, mode='nearest')
+    yy, xx = np.mgrid[-c:win - c, -c:win - c]
     rad = np.hypot(yy, xx).astype(np.float64)
     rmean = rad.mean()
     rstd = rad.std()
-    cov = ((rad - rmean) * (win - mean[:, :, None, None])).mean(axis=(2, 3))
+    # mean over the window of rad*dom (rad is symmetric -> correlate == convolve)
+    cov = correlate(dom, rad, mode='nearest') / rad.size - rmean * mean
     radcorr = np.where(std > 1e-9, cov / (rstd * std + 1e-9), 0.0)
     gx = np.zeros_like(dom)
     gy = np.zeros_like(dom)
     gx[:, 1:-1] = (dom[:, 2:] - dom[:, :-2]) / 2
     gy[1:-1, :] = (dom[2:, :] - dom[:-2, :]) / 2
-    winx = np.lib.stride_tricks.sliding_window_view(gx, (2 * R + 1, 2 * R + 1))
-    winy = np.lib.stride_tricks.sliding_window_view(gy, (2 * R + 1, 2 * R + 1))
-    sxx = (winx ** 2).mean(axis=(2, 3))
-    syy = (winy ** 2).mean(axis=(2, 3))
-    sxy = (winx * winy).mean(axis=(2, 3))
+    sxx = uniform_filter(gx * gx, size=win, mode='nearest')
+    syy = uniform_filter(gy * gy, size=win, mode='nearest')
+    sxy = uniform_filter(gx * gy, size=win, mode='nearest')
     tr = sxx + syy
     disc = np.sqrt(np.maximum(tr * tr / 4 - (sxx * syy - sxy * sxy), 0.0))
-    l1 = tr / 2 + disc
-    l2 = tr / 2 - disc
-    aniso = np.where(tr > 1e-12, (l1 - l2) / (tr + 1e-12), 0.0)
-    maxgrad = np.sqrt(winx ** 2 + winy ** 2).max(axis=(2, 3))
+    aniso = np.where(tr > 1e-12, 2 * disc / (tr + 1e-12), 0.0)
+    maxgrad = maximum_filter(np.hypot(gx, gy), size=win, mode='nearest')
     lap_full = np.zeros_like(dom)
     lap_full[1:-1, 1:-1] = (4 * dom[1:-1, 1:-1]
                              - dom[2:, 1:-1] - dom[:-2, 1:-1] - dom[1:-1, 2:] - dom[1:-1, :-2])
     diff = dom - dgm
     s = slice(R, -R)
-    F = np.stack([diff[s, s], lap_full[s, s], std, radcorr, aniso, maxgrad, rng], axis=-1)
+    F = np.stack([diff[s, s], lap_full[s, s], std[s, s], radcorr[s, s], aniso[s, s], maxgrad[s, s], rng[s, s]], axis=-1)
     F[dom[s, s] == nodata] = 0.0
     return F, diff
 
 
 def patches(diff, std3, rc=RC):
-    """(2rc+1)x(2rc+1)x2 patches of (DOM-DGM, local std) centered on each inner
-    cell (default 9x9x2 with rc=4; the deep CNN uses rc=5 -> 11x11)."""
+    """Sliding-window VIEWS (no copy) of (DOM-DGM, local std) patches centered on
+    each inner cell: returns (w1, w2), each (nr-2rc, nc-2rc, 2rc+1, 2rc+1).
+    Stack the two channels only for the cells you actually need, e.g.
+    np.stack([w1[r, c], w2[r, c]], axis=-1) - a full-grid stack would be GBs."""
     w1 = np.lib.stride_tricks.sliding_window_view(diff, (2 * rc + 1, 2 * rc + 1))
     w2 = np.lib.stride_tricks.sliding_window_view(std3, (2 * rc + 1, 2 * rc + 1))
-    return np.stack([w1, w2], axis=-1)  # (nr-2rc, nc-2rc, 2rc+1, 2rc+1, 2)
+    return w1, w2
+
+
+def patch_stack(Pw, rows, cols):
+    """(N, 2rc+1, 2rc+1, 2) patch tensor for the given inner-grid cells."""
+    w1, w2 = Pw
+    return np.stack([w1[rows, cols], w2[rows, cols]], axis=-1)
 
 
 def mark_polys(mask, h, polys):
@@ -297,12 +306,14 @@ class TinyCNN:
 
 
 def main():
+    import sys
     from sklearn.linear_model import LogisticRegression
     from sklearn.ensemble import RandomForestClassifier
     from sklearn.model_selection import StratifiedKFold, cross_val_score
 
-    h_dom, dom = load_grid_np('dom_friedenauer_bruecke')
-    h_dgm, dgm = load_grid_np('dgm_friedenauer_bruecke')
+    dom_base, dgm_base, sfx = hf.io_names(sys.argv[1] if len(sys.argv) > 1 else None)
+    h_dom, dom = load_grid_np(dom_base)
+    h_dgm, dgm = load_grid_np(dgm_base)
     nodata = h_dom['nodata']
     objects = hf.load_objects()
     osm = hf.dedupe_areas(hf.load_osm())
@@ -310,7 +321,7 @@ def main():
     F, diff = features(dom, dgm, nodata)
     std3 = np.array(hf.local_std3(dom.reshape(-1), h_dom['ncols'], h_dom['nrows']),
                     dtype=np.float64).reshape(h_dom['nrows'], h_dom['ncols'])
-    P = patches(diff, std3)
+    Pw = patches(diff, std3)
 
     building = np.zeros(dom.shape, dtype=bool)
     mark_polys(building, h_dom, hf.building_polys())
@@ -334,18 +345,20 @@ def main():
     train = train_full[sl, sl]
     X = F[train]
     y = pos_full[sl, sl][train].astype(int)
-    # CNN patches: P is already aligned to the [RC:-RC] inner grid
-    P_s = P
+    # CNN patches: the sliding-window views are aligned to the [RC:-RC] inner grid;
+    # subsample the training cells BEFORE materializing patches (region grids have
+    # millions of candidate cells - stacking all of them would be GBs)
     train_c = train_full[slc, slc]
-    Pc = P_s[train_c]
+    tc = np.argwhere(train_c)
     yc = pos_full[slc, slc][train_c].astype(int)
-    print(f'training cells: {len(y)} (object {int(y.sum())}, kept {int((1 - y).sum())}); cnn patches {len(yc)}')
+    print(f'training cells: {len(y)} (object {int(y.sum())}, kept {int((1 - y).sum())}); cnn patch candidates {len(yc)}')
     if len(y) > 25000:
         rng = np.random.default_rng(1)
         keep = rng.choice(len(y), 25000, replace=False)
         X, y = X[keep], y[keep]
         keepc = rng.choice(len(yc), min(25000, len(yc)), replace=False)
-        Pc, yc = Pc[keepc], yc[keepc]
+        tc, yc = tc[keepc], yc[keepc]
+    Pc = patch_stack(Pw, tc[:, 0], tc[:, 1])
 
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     candidates = {
@@ -373,8 +386,11 @@ def main():
     if best_name == 'cnn':
         best_model = TinyCNN(Pc.shape[-1]).fit(Pc, yc, epochs=10, lr=0.01)
         elig_c = (diff[slc, slc] >= DIFF_MIN) & valid[slc, slc]
+        ec = np.argwhere(elig_c)
         proba_c = np.zeros(elig_c.shape)
-        proba_c[elig_c] = best_model.predict_proba(P_s[elig_c])[:, 1]
+        for s in range(0, len(ec), 16384):
+            ch = ec[s:s + 16384]
+            proba_c[ch[:, 0], ch[:, 1]] = best_model.predict_proba(patch_stack(Pw, ch[:, 0], ch[:, 1]))[:, 1]
         learned[slc, slc][elig_c] = proba_c[elig_c] >= THRESH
         learned[slc, slc] &= ~protected[slc, slc]
         y_true = yc
@@ -397,7 +413,7 @@ def main():
     print(f'train-set confusion: tp={tp} tn={tn} fp={fp} fn={fn} acc={acc:.4f}')
     print(f'learned mask cells: {int(learned.sum())} of elevated {eligible_n}')
 
-    with open(os.path.join(DATA, 'dom_object_mask.bin'), 'wb') as f:
+    with open(os.path.join(DATA, f'dom_object_mask{sfx}.bin'), 'wb') as f:
         f.write(learned.astype(np.uint8).tobytes())
     meta = {
         'model': best_name,
@@ -416,9 +432,9 @@ def main():
         'note': '1 = predicted object bump; 0 = kept. OR with the geometric mask; protected surfaces (bridges/layer=1/elevated areas/buildings/ramp lines) never masked.',
     }
     meta.update({k: h_dom[k] for k in ('ncols', 'nrows', 'cellsize', 'origin_x', 'origin_y', 'nodata')})
-    with open(os.path.join(DATA, 'dom_object_mask.json'), 'w', encoding='utf-8') as f:
+    with open(os.path.join(DATA, f'dom_object_mask{sfx}.json'), 'w', encoding='utf-8') as f:
         json.dump(meta, f, indent=2)
-    print('wrote data/dom_object_mask.bin + .json')
+    print(f'wrote data/dom_object_mask{sfx}.bin + .json')
 
 
 if __name__ == '__main__':

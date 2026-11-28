@@ -52,10 +52,12 @@ def opening_by_reconstruction(a, w):
 
 
 def main():
-    h, dom = hf.load_grid('dom_friedenauer_bruecke')
-    _, dgm = hf.load_grid('dgm_friedenauer_bruecke')
-    dom_a = np.array(dom, dtype=np.float64).reshape(h['nrows'], h['ncols'])
-    dgm_a = np.array(dgm, dtype=np.float64).reshape(h['nrows'], h['ncols'])
+    import sys
+    dom_base, dgm_base, sfx = hf.io_names(sys.argv[1] if len(sys.argv) > 1 else None)
+    h, dom = hf.load_grid_np(dom_base)
+    _, dgm = hf.load_grid_np(dgm_base)
+    dom_a = dom.astype(np.float64).reshape(h['nrows'], h['ncols'])
+    dgm_a = dgm.astype(np.float64).reshape(h['nrows'], h['ncols'])
     nodata = h['nodata']
     valid = (dom_a != nodata) & (dgm_a != nodata)
     diff = dom_a - dgm_a
@@ -196,7 +198,7 @@ def main():
     print(f'  of elevated protected-road INTERIOR cells masked (objects on ramps, desired): {int((m & interior_elev).sum())}/{int(interior_elev.sum())}')
     print(f'  elevated ground-road cells masked as objects (desired): {int((m & ground_road_obj).sum())}/{int(ground_road_obj.sum())}')
 
-    with open(os.path.join(DATA, 'dom_tophat_mask.bin'), 'wb') as f:
+    with open(os.path.join(DATA, f'dom_tophat_mask{sfx}.bin'), 'wb') as f:
         f.write(m.astype(np.uint8).tobytes())
     meta = {
         'method': 'multi-scale morphological top-hat by opening-by-reconstruction on DOM (skimage/scipy)',
@@ -212,9 +214,9 @@ def main():
         'note': '1 = detected object bump (narrower than the structuring element); bridges, elevated/layer=1 road areas, ramp-line buffers and buildings cleared; ground-level roads stay filterable.',
     }
     meta.update({k: h[k] for k in ('ncols', 'nrows', 'cellsize', 'origin_x', 'origin_y', 'nodata')})
-    with open(os.path.join(DATA, 'dom_tophat_mask.json'), 'w', encoding='utf-8') as f:
+    with open(os.path.join(DATA, f'dom_tophat_mask{sfx}.json'), 'w', encoding='utf-8') as f:
         json.dump(meta, f, indent=2)
-    print('wrote data/dom_tophat_mask.bin + .json')
+    print(f'wrote data/dom_tophat_mask{sfx}.bin + .json')
 
 
 if __name__ == '__main__':
