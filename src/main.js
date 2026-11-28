@@ -5,7 +5,7 @@ import {
   ORIGIN, projectRing, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
   buildGroundMesh, buildBuildingGeometry, rasterizePolysMask,
-  polygonCentroid, ringsOf, renderable, roofHeightWithFallback, pointInPoly,
+  polygonCentroid, ringsOf, renderable, roofHeightWithFallback, pointInPoly, inBridgeMask,
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
@@ -190,9 +190,15 @@ function rebuildOsm() {
     try {
       const opts = {
         colorFor: colorFor(p),
-        areaMedian: (poly) => areaInsetDomMedian(samplers.dom, grids.dom, poly, 2.0, maskFn),
+        // area medians skip object cells AND cells under bridge footprints (the
+        // DOM there is the deck, not the area's own surface)
+        areaMedian: (poly) => areaInsetDomMedian(samplers.dom, grids.dom, poly, 2.0,
+          (e, n) => maskFn(e, n) || inBridgeMask(e - ORIGIN[0], ORIGIN[1] - n, bridgePolys)),
         bridgePolys,
         dgmAt: (e, n) => samplers.dgm(e, n),
+        domAt: (e, n) => samplers.dom(e, n),
+        domGrid: grids.dom,
+        maskFn,
         domWindowMedianAt: (e, n) => domWindowMedian(samplers.dom, e, n, 2, maskFn),
       };
       const geos = isArea ? buildPolygonGeometry(f, assign, opts) : buildLineGeometry(f, assign, opts);

@@ -3,7 +3,7 @@
   "dom_masked_cells": 118693,
   "elements": 10024,
   "vertices_total": 67769,
-  "vertices_on_structure": 5142,
+  "vertices_on_structure": 4880,
   "visibility_tol_m": 1.0,
   "on_structure_vertices_buried_below_robust_dom": 1,
   "on_structure_buried_unclamped": 0,

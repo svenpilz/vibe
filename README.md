@@ -152,11 +152,21 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
      the `motorway_link` ramps connecting to the bridge. The touch requirement keeps
      the halo robust: ground streets merely *near* the bridge (e.g. Beckerstraße,
      ≥ 48 m away) are never lifted by buildings/embankment pixels in the DOM.
-   - it is an **area polygon** of a vehicular road (`area:highway`, incl.
-     `motorway_link`) passing the same ramp test (`area_is_ramp`, edges densified
-     to 5 m) — ramp/embankment areas (e.g. way/1225735844) then get their
-     **inset-median DOM** like `layer=1` areas, so the polygons match their
-     centerlines instead of staying flat at the DGM.
+   - it is an **area polygon** that is visibly elevated in the masked DOM
+     **anywhere in the scene** — not just ramps near the bridge: viaducts that
+     are not tagged as bridges (e.g. way/1281699603, median DOM−DGM ≈ 6.4 m),
+     embankments (way/1225735844), motorway-link areas. The test is
+     `area_on_dom` / `areaOnDom` (= `area_elevated`: median masked DOM−DGM ≥ 1 m
+     AND median 3×3 local DOM std < 0.8 m, i.e. a flat plateau, not tree canopy;
+     building-footprint cells excluded so a building overlapping the road cannot
+     lift it; vehicular `area:highway` or railway areas). **EXCEPT under a
+     bridge**: if most of the polygon lies inside a bridge footprint the DOM
+     there shows the deck, so the area stays on the canyon-filled ground — and
+     per vertex, any area vertex inside the bridge footprint (that is not the
+     bridge/`layer=1` itself) is not lifted either. Such areas get their
+     **inset-median DOM** (computed excluding object cells and under-bridge
+     cells), so the polygons match their centerlines/viaduct instead of staying
+     flat at the DGM.
    Heights: on-structure **areas** get the **inset-median DOM** of their own polygon
    (computed only for bridge/`layer=1` areas), bridge/`layer=1` vertices get the
    containing bridge's **deck median** (median DOM over cell centers ≥ 2 m inside the

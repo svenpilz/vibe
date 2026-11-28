@@ -325,6 +325,83 @@ class TestRegionPipeline(unittest.TestCase):
                                 'off protected surfaces the CNN filtered DOM must fall back near the DGM on object cells')
 
 
+class TestElevatedAreasDom(unittest.TestCase):
+    """Elevated areas keep their DOM elevation ANYWHERE in the scene - viaducts
+    not tagged as bridges (e.g. way/1281699603, median DOM-DGM ~6.4 m), ramps,
+    embankments - EXCEPT under a bridge, where the canyon-filled ground stays
+    authoritative (the DOM there shows the deck). heightfield.area_on_dom +
+    the per-vertex under-bridge override in assign_height."""
+
+    @classmethod
+    def setUpClass(cls):
+        import heightfield as hf
+        cls.hf = hf
+        cls.dom_h, cls.dom = load_grid('dom_osm_region')
+        cls.dgm_h, cls.dgm = load_grid('dgm_osm_region')
+        cls.canyon_h, cls.canyon = load_grid('dgm_canyon_osm_region')
+        cls.osm = hf.dedupe_areas(hf.load_osm())
+        cls.bridges = hf.bridge_polygons(cls.osm)
+        cls.geom = hf.build_dom_mask((cls.dom_h, cls.dom), hf.load_objects())
+        cls.deck_med = hf.deck_medians((cls.dom_h, cls.dom), cls.bridges, mask=cls.geom)
+
+    def area_feature(self, wid):
+        f = next(f for f in self.osm['features'] if f['properties'].get('osm_id') == wid)
+        return f, self.hf.project_ring(self.hf.geojson_rings(f)[0])
+
+    def test_viaduct_area_keeps_dom_elevation(self):
+        hf = self.hf
+        f, poly = self.area_feature(1281699603)  # area:highway=motorway on a viaduct
+        props = f['properties']
+        self.assertTrue(hf.area_on_dom(poly, props, (self.dgm_h, self.dgm), (self.dom_h, self.dom),
+                                      self.bridges, dom_mask=self.geom),
+                        'way/1281699603 is visibly elevated in the DOM (viaduct) and must keep the DOM elevation')
+        amed = hf.area_inset_dom_median((self.dom_h, self.dom), poly, mask=self.geom)
+        self.assertIsNotNone(amed)
+        lifts, under = [], 0
+        for e, n in poly:
+            a = hf.assign_height((self.dgm_h, self.dgm), (self.dom_h, self.dom), e, n, props,
+                                 self.bridges, self.deck_med, poly=poly, kind='area',
+                                 area_dom_med=amed, dom_mask=self.geom, area_ramp=True,
+                                 dgm_canyon_grid=(self.canyon_h, self.canyon))
+            if hf.in_bridge_mask(e, n, self.bridges):
+                under += 1
+                self.assertFalse(a['on_bridge'], 'area vertex under a bridge must NOT be lifted to the deck')
+                se, sn = hf.inset_sample_point(e, n, poly)
+                self.assertAlmostEqual(a['height'], hf.sample((self.canyon_h, self.canyon), se, sn), places=3,
+                                       msg='under-bridge area vertex must sit on the canyon-filled ground')
+            else:
+                self.assertTrue(a['on_bridge'])
+                lifts.append(a['height'] - a['dgm'])
+        lifts.sort()
+        self.assertGreaterEqual(lifts[len(lifts) // 2], 1.0,
+                                'viaduct area must render elevated (inset-median DOM), not flat at the DGM')
+
+    def test_area_mostly_under_bridge_not_lifted(self):
+        hf = self.hf
+        # way/1193227889: primary road area fully inside a bridge footprint
+        f, poly = self.area_feature(1193227889)
+        props = f['properties']
+        self.assertFalse(hf.area_on_dom(poly, props, (self.dgm_h, self.dgm), (self.dom_h, self.dom),
+                                       self.bridges, dom_mask=self.geom),
+                         'area mostly under a bridge must not keep the (deck) DOM elevation')
+        e, n = poly[len(poly) // 2]
+        a = hf.assign_height((self.dgm_h, self.dgm), (self.dom_h, self.dom), e, n, props,
+                             self.bridges, self.deck_med, poly=poly, kind='area',
+                             dom_mask=self.geom, area_ramp=True,
+                             dgm_canyon_grid=(self.canyon_h, self.canyon))
+        self.assertFalse(a['on_bridge'])
+        se, sn = hf.inset_sample_point(e, n, poly)
+        self.assertAlmostEqual(a['height'], hf.sample((self.canyon_h, self.canyon), se, sn), places=3)
+
+    def test_ground_level_area_far_away_not_lifted(self):
+        hf = self.hf
+        f, poly = self.area_feature(1114964719)  # residential area at ground level
+        props = f['properties']
+        self.assertFalse(hf.area_on_dom(poly, props, (self.dgm_h, self.dgm), (self.dom_h, self.dom),
+                                       self.bridges, dom_mask=self.geom),
+                         'ground-level residential area must not be lifted')
+
+
 class TestOsmData(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

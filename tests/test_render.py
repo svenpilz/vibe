@@ -748,6 +748,7 @@ class TestSampler(unittest.TestCase):
             return f, hf.project_ring(hf.geojson_rings(f)[0])
 
         deck_max = max(m for m in self.deck_med if m is not None)
+        _, canyon = hf.load_grid('dgm_canyon_friedenauer_bruecke')
         for wid in (1225735844, 1281760557):
             f, poly = area_feature(wid)
             props = f['properties']
@@ -760,7 +761,13 @@ class TestSampler(unittest.TestCase):
             for e, n in poly:
                 a = hf.assign_height(self.dgm, self.dom, e, n, props, self.bridges, self.deck_med,
                                      poly=poly, kind='area', area_dom_med=amed, dom_mask=mask,
-                                     area_ramp=True, domf_grid=domf)
+                                     area_ramp=True, domf_grid=domf, dgm_canyon_grid=(hf.load_grid('dgm_canyon_friedenauer_bruecke')[0], canyon))
+                if hf.in_bridge_mask(e, n, self.bridges):
+                    # elevated areas keep the DOM elevation EXCEPT under a bridge
+                    self.assertFalse(a['on_bridge'], f'way/{wid}: vertex under the bridge must stay on the ground')
+                    se, sn = hf.inset_sample_point(e, n, poly)
+                    self.assertAlmostEqual(a['height'], hf.sample((hf.load_grid('dgm_canyon_friedenauer_bruecke')[0], canyon), se, sn), places=3)
+                    continue
                 self.assertTrue(a['on_bridge'], f'way/{wid}: ramp area vertex must be on-structure')
                 self.assertLessEqual(a['height'], deck_max + hf.DECK_CLAMP + 1e-6)
                 lifts.append(a['height'] - a['dgm'])
@@ -807,7 +814,17 @@ class TestSampler(unittest.TestCase):
                                   area_ramp=True, domf_grid=domf, cache=cache)
             self.assertEqual(a1['height'], a2['height'],
                              'shared vertex must get an identical height from both adjacent polygons')
-            self.assertTrue(a1['on_bridge'])
+            # on-structure except under the bridge footprint (canyon ground there)
+            self.assertEqual(a1['on_bridge'], not hf.in_bridge_mask(e, n, self.bridges))
+        # the same shared edge NOT under the bridge must be on-structure
+        edge = next((poly[i], poly[i + 1]) for i in range(len(poly) - 1)
+                    if not hf.in_bridge_mask(*poly[i], self.bridges)
+                    and not hf.in_bridge_mask(*poly[i + 1], self.bridges))
+        e, n = edge[0]
+        a1 = hf.assign_height(self.dgm, self.dom, e, n, props, self.bridges, self.deck_med,
+                              poly=poly, kind='area', area_dom_med=amed, dom_mask=mask,
+                              area_ramp=True, domf_grid=domf, cache=cache)
+        self.assertTrue(a1['on_bridge'])
 
         # same for a ground-level (default-branch) vertex: shared node, two
         # different sample overrides -> one cached height

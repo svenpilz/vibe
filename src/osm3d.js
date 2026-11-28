@@ -296,6 +296,47 @@ export function areaIsRamp(contour, props, dgmAt, domWindowMedianAt, bridgePolys
   return false;
 }
 
+// Area polygon visibly elevated in the (masked) DOM - e.g. on a viaduct
+// (way/1281699603) or an embankment - anywhere in the scene: it keeps its DOM
+// elevation. EXCEPT under a bridge: if most of the polygon lies inside a bridge
+// footprint the DOM there is the deck, so the area stays on the ground.
+// Mirrors heightfield.area_on_dom: median masked DOM-DGM >= 1 m AND flat
+// (median 3x3 local DOM std < 0.8 m, computed on the fly for footprint cells).
+export function areaOnDom(contour, props, dgmAt, domAt, domGrid, maskFn, bridgePolys) {
+  const cls = props['area:highway'] ?? props.highway;
+  if (!VEHICULAR.has(cls) && !props.railway) return false;
+  const layerNum = Number(props.layer);
+  if (Number.isFinite(layerNum) && layerNum < 0) return false;
+  if (!contour || contour.length < 3) return false;
+  let under = 0;
+  for (const [x, z] of contour) if (inBridgeMask(x, z, bridgePolys)) under++;
+  if (under >= 0.5 * contour.length) return false;
+  const h = domGrid.header;
+  const xs = contour.map((p) => p[0]), zs = contour.map((p) => p[1]);
+  const c0 = Math.max(0, Math.floor((Math.min(...xs) + ORIGIN[0] - h.origin_x) / h.cellsize - 0.5));
+  const c1 = Math.min(h.ncols - 1, Math.ceil((Math.max(...xs) + ORIGIN[0] - h.origin_x) / h.cellsize - 0.5));
+  const r0 = Math.max(0, Math.floor((ORIGIN[1] - Math.max(...zs) - h.origin_y) / h.cellsize - 0.5));
+  const r1 = Math.min(h.nrows - 1, Math.ceil((ORIGIN[1] - Math.min(...zs) - h.origin_y) / h.cellsize - 0.5));
+  const diffs = [], stds = [];
+  for (let row = r0; row <= r1; row++) {
+    const n = h.origin_y + (row + 0.5) * h.cellsize;
+    for (let col = c0; col <= c1; col++) {
+      const e = h.origin_x + (col + 0.5) * h.cellsize;
+      const x = e - ORIGIN[0], z = ORIGIN[1] - n;
+      if (!pointInPoly(x, z, contour) || distToPolyEdges(x, z, contour) < 2.0) continue;
+      if (maskFn && maskFn(e, n)) continue;
+      diffs.push(domAt(e, n) - dgmAt(e, n));
+      let m = 0; const vs = [];
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) vs.push(domAt(e + dc * h.cellsize, n + dr * h.cellsize));
+      m = vs.reduce((a, b) => a + b, 0) / vs.length;
+      stds.push(Math.sqrt(vs.reduce((a, b) => a + (b - m) * (b - m), 0) / vs.length));
+    }
+  }
+  if (!diffs.length) return false;
+  diffs.sort((a, b) => a - b); stds.sort((a, b) => a - b);
+  return diffs[diffs.length >> 1] >= 1.0 && stds[stds.length >> 1] < 0.8;
+}
+
 export function areaInsetDomMedian(domSampler, domGrid, polyLocal, insetM = BRIDGE_BUFFER, maskFn = null) {
   const h = domGrid.header;
   const vals = domGrid.values;
@@ -408,7 +449,11 @@ export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePo
       }
     }
     const dom = domSampler(se, sn);
-    const on = onStructure(x, z, props, dgm, bridgePolys, kind, lineRamp, areaRamp);
+    let on = onStructure(x, z, props, dgm, bridgePolys, kind, lineRamp, areaRamp);
+    // elevated areas keep their DOM elevation EXCEPT under a bridge: a vertex
+    // inside the bridge footprint (not the bridge/layer=1 itself) stays on the
+    // canyon-filled ground - the DOM there is the deck
+    if (kind === 'area' && on && !bridgeTag && !l1 && inBridgeMask(x, z, bridgePolys)) on = false;
     const key = `${e},${n},${on ? 1 : 0}`;
     if (cache.has(key)) return cache.get(key);
     let result;
@@ -492,6 +537,9 @@ export function buildPolygonGeometry(feature, assign, opts) {
   const isL1 = String(props.layer) === '1';
   const ramp = !isBridge && !isL1 && opts.bridgePolys && opts.dgmAt && opts.domWindowMedianAt
     ? areaIsRamp(contour, props, opts.dgmAt, opts.domWindowMedianAt, opts.bridgePolys)
+      || (opts.domAt && opts.domGrid
+        ? areaOnDom(contour, props, opts.dgmAt, opts.domAt, opts.domGrid, opts.maskFn, opts.bridgePolys)
+        : false)
     : false;
   const areaMed = opts.areaMedian && (isBridge || isL1 || ramp) ? opts.areaMedian(contour) : null;
   const heights = contour.map(([x, z]) => {

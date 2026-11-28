@@ -84,7 +84,8 @@ def main():
         if kind == 'area' and poly:
             if props.get('man_made') == 'bridge' or str(props.get('layer')) == '1':
                 amed = hf.area_inset_dom_median(dom, poly, mask=dom_mask)
-            elif hf.area_is_ramp(poly, props, dgm, dom, bridges, dom_mask=dom_mask):
+            elif hf.area_is_ramp(poly, props, dgm, dom, bridges, dom_mask=dom_mask) \
+                    or hf.area_on_dom(poly, props, dgm, dom, bridges, dom_mask=dom_mask):
                 aramp = True
                 amed = hf.area_inset_dom_median(dom, poly, mask=dom_mask)
         ramp = line_ramp(pts, props, bridges, dgm, dom, dom_mask) if kind == 'line' else False

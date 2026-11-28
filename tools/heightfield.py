@@ -693,6 +693,37 @@ def area_is_ramp(poly, props, dgm_grid, dom_grid, bridge_polys, dom_mask=None):
     return False
 
 
+def area_on_dom(poly, props, dgm_grid, dom_grid, bridge_polys, dom_mask=None, std=None):
+    """Area polygon that is visibly elevated in the (masked) DOM - e.g. on a
+    viaduct (way/1281699603) or an embankment - anywhere in the scene, not only
+    near a bridge. Such areas keep their DOM elevation. EXCEPT under a bridge:
+    if most of the polygon lies inside a bridge footprint, the DOM there shows
+    the deck, so the area must stay on the (canyon-filled) ground instead.
+    The elevation test uses area_elevated (median masked DOM-DGM >= 1 m AND flat
+    plateau), with building-footprint cells excluded as well, so a building
+    overlapping the road cannot lift it."""
+    cls = props.get('area:highway') or props.get('highway')
+    if cls not in VEHICULAR and not props.get('railway'):
+        return False
+    layer = props.get('layer')
+    try:
+        if layer is not None and float(layer) < 0:
+            return False
+    except (TypeError, ValueError):
+        pass
+    if not poly:
+        return False
+    under = sum(1 for e, n in poly if in_bridge_mask(e, n, bridge_polys))
+    if under >= 0.5 * len(poly):
+        return False
+    h = dom_grid[0]
+    test_mask = dom_mask
+    if dom_mask is not None:
+        bmask = building_mask(h)
+        test_mask = bytearray(a | b for a, b in zip(dom_mask, bmask))
+    return area_elevated(dom_grid, dgm_grid, poly, test_mask, std=std)
+
+
 def on_structure(e, n, props, dgm, bridge_polys, kind='line', line_ramp=False, area_ramp=False):
     if props.get('man_made') == 'bridge' or props.get('bridge') == 'yes':
         return True
@@ -860,6 +891,12 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
             dom_med = dom_window_median(dom_grid, se, sn, mask=dom_mask)
     on = on_structure(e, n, props, dgm, bridge_polys, kind=kind, line_ramp=line_ramp,
                       area_ramp=area_ramp)
+    # elevated areas keep their DOM elevation EXCEPT under a bridge: a vertex
+    # inside the bridge footprint (not the bridge/layer=1 itself) stays on the
+    # canyon-filled ground - the DOM there is the deck
+    if kind == 'area' and on and not bridge_tag and not l1 \
+            and in_bridge_mask(e, n, bridge_polys, buffer_m):
+        on = False
     if cache is not None:
         key = (round(e, 6), round(n, 6), on)
         if key in cache:

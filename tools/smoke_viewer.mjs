@@ -78,8 +78,11 @@ for (const f of renderFeatures) {
   const isLine = ('highway' in p || 'railway' in p) && f.geometry.type === 'LineString';
   if (!isArea && !isLine) continue;
   try {
-    const opts = { colorFor, areaMedian: (poly) => osm3d.areaInsetDomMedian(domS, domGrid, poly, 2.0, maskFn), bridgePolys,
-                   dgmAt: dgmS, domWindowMedianAt: (e, n) => osm3d.domWindowMedian(domS, e, n, 2, maskFn) };
+    const opts = { colorFor,
+                   areaMedian: (poly) => osm3d.areaInsetDomMedian(domS, domGrid, poly, 2.0,
+                     (e, n) => maskFn(e, n) || osm3d.inBridgeMask(e - osm3d.ORIGIN[0], osm3d.ORIGIN[1] - n, bridgePolys)),
+                   bridgePolys, dgmAt: dgmS, domAt: domS, domGrid, maskFn,
+                   domWindowMedianAt: (e, n) => osm3d.domWindowMedian(domS, e, n, 2, maskFn) };
     const geos = isArea ? osm3d.buildPolygonGeometry(f, assign, opts) : osm3d.buildLineGeometry(f, assign, opts);
     if (!geos) { errors.push(`null ${p.osm_id}`); continue; }
     if (!geos[0].getAttribute('uv')) errors.push(`missing uv ${p.osm_id}`);
@@ -238,6 +241,17 @@ for (const w of walls) {
 if (Math.max(...areaSpans) < 50) fail.push(`area polygons not projected (max span ${Math.max(...areaSpans)} m)`);
 const motorwayAreas = boxes.filter(b => b.area && b.cls === 'motorway');
 if (!motorwayAreas.length) fail.push('no motorway area polygons');
+// elevated areas keep their DOM elevation anywhere (viaduct way/1281699603),
+// except under a bridge: the area must render visibly above the local DGM
+const viaduct = boxes.find(b => b.id === 1281699603 && b.area);
+if (!viaduct) fail.push('viaduct area way/1281699603 not rendered');
+else {
+  const vf = osm.features.find(f => f.properties.osm_id === 1281699603);
+  const ring = osm3d.projectRing(osm3d.ringsOf(vf)[0]);
+  const [cx, cz] = osm3d.polygonCentroid(ring);
+  const base = dgmS(cx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - cz);
+  if (!(viaduct.maxY - base >= 1.0)) fail.push(`viaduct area way/1281699603 not lifted from the DOM: maxY ${viaduct.maxY} vs base ${base.toFixed(2)}`);
+}
 
 console.log(JSON.stringify({ areas: nArea, lines: nLine, railLines: nRail, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length, tunnelsSkipped: nTunnel, privateSkipped: nPrivate, tunnelsSkipped: nTunnel, privateSkipped: nPrivate,
   bridge, motorwayAreas: motorwayAreas.length, maxAreaSpan: Math.max(...areaSpans) }, null, 1));
