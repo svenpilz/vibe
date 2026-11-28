@@ -360,6 +360,10 @@ function deckAt(x, z, bridgePolys, deckMed) {
 export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePolys, deckMed, maskFn = null) {
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
+  // shared-vertex cache: OSM nodes shared by adjacent objects must render at the
+  // same position, otherwise adjacent polygons/lines show gaps/cracks. Keyed by
+  // the true vertex + structure class (ground vs on-structure stay separate).
+  const cache = new Map();
   return function assign(e, n, props, sampleOverride, areaMed, kind = 'line', lineRamp = false, areaRamp = false) {
     const se = sampleOverride ? sampleOverride[0] : e;
     const sn = sampleOverride ? sampleOverride[1] : n;
@@ -377,7 +381,11 @@ export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePo
       }
     }
     const dom = domSampler(se, sn);
-    if (!onStructure(x, z, props, dgm, bridgePolys, kind, lineRamp, areaRamp)) {
+    const on = onStructure(x, z, props, dgm, bridgePolys, kind, lineRamp, areaRamp);
+    const key = `${e},${n},${on ? 1 : 0}`;
+    if (cache.has(key)) return cache.get(key);
+    let result;
+    if (!on) {
       // default elevation: the filtered DOM (objects masked back to DGM); under
       // the bridge footprint and for negative layers the DGM stays authoritative
       let h = dgm;
@@ -386,18 +394,21 @@ export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePo
         try { neg = props.layer !== undefined && props.layer !== null && parseFloat(props.layer) < 0; } catch (err) { neg = false; }
         if (!neg && !inBridgeMask(x, z, bridgePolys)) h = Math.max(domfSampler(se, sn), dgm);
       }
-      return { height: h, dgm, dom, onBridge: false };
+      result = { height: h, dgm, dom, onBridge: false };
+    } else {
+      let top;
+      if (domMed !== null && !bridgeTag && !l1) top = domMed;
+      else if (kind === 'area' && areaMed !== null && areaMed !== undefined) top = areaMed;
+      else if (bridgeTag || l1) {
+        top = deckAt(x, z, bridgePolys, deckMed);
+        if (top === null || top === undefined) top = domWindowMedian(domSampler, se, sn, 2, maskFn);
+      } else top = domWindowMedian(domSampler, se, sn, 2, maskFn);
+      if (deckRef !== null) top = Math.min(Math.max(top, dgm), deckRef + DECK_CLAMP);
+      else top = Math.max(top, dgm);
+      result = { height: top, dgm, dom, onBridge: true };
     }
-    let top;
-    if (domMed !== null && !bridgeTag && !l1) top = domMed;
-    else if (kind === 'area' && areaMed !== null && areaMed !== undefined) top = areaMed;
-    else if (bridgeTag || l1) {
-      top = deckAt(x, z, bridgePolys, deckMed);
-      if (top === null || top === undefined) top = domWindowMedian(domSampler, se, sn, 2, maskFn);
-    } else top = domWindowMedian(domSampler, se, sn, 2, maskFn);
-    if (deckRef !== null) top = Math.min(Math.max(top, dgm), deckRef + DECK_CLAMP);
-    else top = Math.max(top, dgm);
-    return { height: top, dgm, dom, onBridge: true };
+    cache.set(key, result);
+    return result;
   };
 }
 

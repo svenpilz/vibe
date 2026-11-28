@@ -262,6 +262,12 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    halving fallback) instead of exactly at the boundary vertex, so neighboring
    objects' cells can't bleed in through bilinear sampling. Line vertices sample
    at their original position.
+   **Shared vertices stay shared**: heights are cached per true vertex position +
+   structure class (in the viewer's assigner and in `assign_height(cache=...)`),
+   so OSM nodes shared by adjacent polygons/lines render at identical positions —
+   adjacent road areas have no gaps/cracks along shared edges even though each
+   polygon samples at its own inset point. Ground and on-structure vertices are
+   cached separately (a deck edge is a real step, not a gap).
    Bridge polygons additionally get side walls extruded from the deck (DOM) down
    to local **DGM** → a real 3D bridge over the cutting.
 4. **Meshing (three.js).** Polygons → `THREE.Shape` → triangulated top face with

@@ -779,6 +779,51 @@ class TestSampler(unittest.TestCase):
             self.assertAlmostEqual(a['height'], a['dgm'], places=3,
                                    msg='ground-level area polygon stays at the DGM')
 
+    def test_shared_vertices_no_gaps(self):
+        """OSM nodes shared by adjacent objects must get identical rendered
+        heights via the shared-vertex cache, so adjacent polygons have no gaps
+        at shared edges. Area polygons sample at an inset point (different per
+        polygon), so without the cache the two sides of a shared edge differ."""
+        mask = hf.combined_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
+        domf = hf.domf_grid(self.dom, self.dgm, self.osm, mask)
+        f = next(f for f in self.osm['features'] if f['properties'].get('osm_id') == 1225735844)
+        props = f['properties']
+        poly = hf.project_ring(hf.geojson_rings(f)[0])
+        self.assertTrue(hf.area_is_ramp(poly, props, self.dgm, self.dom, self.bridges, dom_mask=mask))
+        amed = hf.area_inset_dom_median(self.dom, poly, mask=mask)
+        # adjacent polygon sharing the first edge (p0, p1), sticking outwards
+        p0, p1 = poly[0], poly[1]
+        mx, mn = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
+        cx, cy = hf.polygon_centroid(poly)
+        adj = [p0, p1, (mx + 2 * (mx - cx), mn + 2 * (mn - cy))]
+        amed_adj = hf.area_inset_dom_median(self.dom, adj, mask=mask) or amed
+        cache = {}
+        for e, n in (p0, p1):
+            a1 = hf.assign_height(self.dgm, self.dom, e, n, props, self.bridges, self.deck_med,
+                                  poly=poly, kind='area', area_dom_med=amed, dom_mask=mask,
+                                  area_ramp=True, domf_grid=domf, cache=cache)
+            a2 = hf.assign_height(self.dgm, self.dom, e, n, props, self.bridges, self.deck_med,
+                                  poly=adj, kind='area', area_dom_med=amed_adj, dom_mask=mask,
+                                  area_ramp=True, domf_grid=domf, cache=cache)
+            self.assertEqual(a1['height'], a2['height'],
+                             'shared vertex must get an identical height from both adjacent polygons')
+            self.assertTrue(a1['on_bridge'])
+
+        # same for a ground-level (default-branch) vertex: shared node, two
+        # different sample overrides -> one cached height
+        g = next(f for f in self.osm['features']
+                 if f['properties'].get('area:highway') == 'residential')
+        gpoly = hf.project_ring(hf.geojson_rings(g)[0])
+        ge, gn = gpoly[0]
+        gcache = {}
+        r1 = hf.assign_height(self.dgm, self.dom, ge, gn, g['properties'], self.bridges, self.deck_med,
+                              poly=gpoly, kind='area', dom_mask=mask, domf_grid=domf, cache=gcache)
+        r2 = hf.assign_height(self.dgm, self.dom, ge, gn, g['properties'], self.bridges, self.deck_med,
+                              poly=[(ge + 3, gn), (ge, gn + 3), (ge + 3, gn + 3)], kind='area',
+                              dom_mask=mask, domf_grid=domf, cache=gcache)
+        self.assertEqual(r1['height'], r2['height'])
+        self.assertAlmostEqual(r1['height'], r1['dgm'], places=3)
+
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
             m = json.load(f)

@@ -99,6 +99,18 @@ for (const f of renderFeatures) {
 const northPt = osm3d.projectRing([[13.337387, 52.472]])[0];
 const eastPt = osm3d.projectRing([[13.345, 52.467178]])[0];
 const fail0 = [];
+// shared-vertex cache: the same OSM node must render at one height even when
+// different adjacent objects pass different inset sample points
+const firstAreaF = osm.features.find((f) => f.properties['area:highway'] && f.geometry.type === 'Polygon');
+if (firstAreaF) {
+  const c0 = firstAreaF.geometry.coordinates[0][0];
+  const [e0, n0] = wgs84ToUtm33(c0[1], c0[0]);
+  const a1 = assign(e0, n0, firstAreaF.properties, null, null, 'area');
+  const a2 = assign(e0, n0, firstAreaF.properties, [e0 + 2, n0 + 2], null, 'area');
+  if (a1.height !== a2.height) fail0.push(`shared-vertex cache broken: ${a1.height} != ${a2.height}`);
+} else {
+  fail0.push('no area feature found for shared-vertex cache check');
+}
 if (learnedCells < 50000) fail0.push(`learned object mask suspiciously small: ${learnedCells}`);
 if (tophatCells < 10000) fail0.push(`top-hat mask suspiciously small: ${tophatCells}`);
 if (!(northPt[1] < -400)) fail0.push(`north must map to -z, got ${JSON.stringify(northPt)}`);

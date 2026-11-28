@@ -816,7 +816,12 @@ def _neg_layer(props):
 
 def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER,
                   poly=None, kind='line', area_dom_med=None, dom_mask=None, line_ramp=False,
-                  domf_grid=None, area_ramp=False):
+                  domf_grid=None, area_ramp=False, cache=None):
+    """Height for one vertex. If cache (a dict) is passed, results are keyed by
+    the true vertex position + structure class, so OSM nodes shared by adjacent
+    objects get identical heights and the rendering has no gaps/cracks at shared
+    vertices (area polygons sample at an inset point, which would otherwise give
+    different heights on the two sides of a shared edge)."""
     se, sn = (e, n)
     if poly is not None:
         se, sn = inset_sample_point(e, n, poly)
@@ -830,28 +835,37 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
         cls = props.get('highway') or props.get('area:highway')
         if cls in VEHICULAR and dist_to_bridge_outline(e, n, bridge_polys) <= RAMP_RADIUS:
             dom_med = dom_window_median(dom_grid, se, sn, mask=dom_mask)
-    if not on_structure(e, n, props, dgm, bridge_polys, kind=kind, line_ramp=line_ramp,
-                        area_ramp=area_ramp):
+    on = on_structure(e, n, props, dgm, bridge_polys, kind=kind, line_ramp=line_ramp,
+                      area_ramp=area_ramp)
+    if cache is not None:
+        key = (round(e, 6), round(n, 6), on)
+        if key in cache:
+            return cache[key]
+    if not on:
         # default elevation: the filtered DOM (objects masked back to DGM); under
         # the bridge footprint and for negative layers the DGM stays authoritative
         if domf_grid is not None and not _neg_layer(props) and not in_bridge_mask(e, n, bridge_polys, buffer_m):
             height = max(sample(domf_grid, se, sn), dgm)
         else:
             height = dgm
-        return {'height': height, 'dgm': dgm, 'dom': dom, 'on_bridge': False}
-    med = max((m for m in deck_med if m is not None), default=None)
-    if dom_med is not None and not bridge_tag and not l1:
-        top = dom_med
-    elif kind == 'area' and area_dom_med is not None:
-        top = area_dom_med
-    elif bridge_tag or l1:
-        top = deck_at(e, n, bridge_polys, deck_med)
-        if top is None:
+        result = {'height': height, 'dgm': dgm, 'dom': dom, 'on_bridge': False}
+    else:
+        med = max((m for m in deck_med if m is not None), default=None)
+        if dom_med is not None and not bridge_tag and not l1:
+            top = dom_med
+        elif kind == 'area' and area_dom_med is not None:
+            top = area_dom_med
+        elif bridge_tag or l1:
+            top = deck_at(e, n, bridge_polys, deck_med)
+            if top is None:
+                top = dom_window_median(dom_grid, se, sn, mask=dom_mask)
+        else:
             top = dom_window_median(dom_grid, se, sn, mask=dom_mask)
-    else:
-        top = dom_window_median(dom_grid, se, sn, mask=dom_mask)
-    if med is not None:
-        top = min(max(top, dgm), med + DECK_CLAMP)
-    else:
-        top = max(top, dgm)
-    return {'height': top, 'dgm': dgm, 'dom': dom, 'on_bridge': True}
+        if med is not None:
+            top = min(max(top, dgm), med + DECK_CLAMP)
+        else:
+            top = max(top, dgm)
+        result = {'height': top, 'dgm': dgm, 'dom': dom, 'on_bridge': True}
+    if cache is not None:
+        cache[key] = result
+    return result

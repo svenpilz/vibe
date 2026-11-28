@@ -73,6 +73,7 @@ def main():
     on_struct = 0
     violations = []
     unclamped = 0
+    vcache = {}  # shared-vertex cache: adjacent objects sharing an OSM node get identical heights
     for f in osm['features']:
         props = f['properties']
         pts, kind, poly = feature_points(f)
@@ -89,7 +90,8 @@ def main():
             total_verts += 1
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
                                  poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed,
-                                 dom_mask=dom_mask, line_ramp=ramp, domf_grid=domf, area_ramp=aramp)
+                                 dom_mask=dom_mask, line_ramp=ramp, domf_grid=domf, area_ramp=aramp,
+                                 cache=vcache)
             if a['on_bridge']:
                 on_struct += 1
                 ref_dom = amed if (kind == 'area' and amed is not None) else hf.dom_window_median(dom, e, n, mask=dom_mask)

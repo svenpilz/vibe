@@ -5,21 +5,9 @@
   "vertices_total": 17276,
   "vertices_on_structure": 1039,
   "visibility_tol_m": 1.0,
-  "on_structure_vertices_buried_below_robust_dom": 1,
+  "on_structure_vertices_buried_below_robust_dom": 0,
   "on_structure_buried_unclamped": 0,
   "note": "buried includes clamped outliers and deck-snapped (layer=1/bridge inside bridge mask, intentional flat deck); unclamped counts only the rest",
-  "violations": [
-    {
-      "osm_id": 1132070049,
-      "kind": "area",
-      "e": 387074.6,
-      "n": 5814255.4,
-      "height": 51.17,
-      "dom_window_med": 52.34,
-      "dom_raw": 52.42,
-      "clamped_outlier": false,
-      "deck_snapped": true
-    }
-  ],
+  "violations": [],
   "overlay": "topdown_dom_overlay.png"
 }
