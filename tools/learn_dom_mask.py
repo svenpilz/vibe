@@ -87,11 +87,12 @@ def features(dom, dgm, nodata):
     return F, diff
 
 
-def patches(diff, std3):
-    """9x9x2 patches of (DOM-DGM, local std) centered on each inner cell."""
-    w1 = np.lib.stride_tricks.sliding_window_view(diff, (2 * RC + 1, 2 * RC + 1))
-    w2 = np.lib.stride_tricks.sliding_window_view(std3, (2 * RC + 1, 2 * RC + 1))
-    return np.stack([w1, w2], axis=-1)  # (nr-2RC, nc-2RC, 9, 9, 2)
+def patches(diff, std3, rc=RC):
+    """(2rc+1)x(2rc+1)x2 patches of (DOM-DGM, local std) centered on each inner
+    cell (default 9x9x2 with rc=4; the deep CNN uses rc=5 -> 11x11)."""
+    w1 = np.lib.stride_tricks.sliding_window_view(diff, (2 * rc + 1, 2 * rc + 1))
+    w2 = np.lib.stride_tricks.sliding_window_view(std3, (2 * rc + 1, 2 * rc + 1))
+    return np.stack([w1, w2], axis=-1)  # (nr-2rc, nc-2rc, 2rc+1, 2rc+1, 2)
 
 
 def mark_polys(mask, h, polys):
@@ -113,20 +114,38 @@ def mark_polys(mask, h, polys):
 
 
 class TinyCNN:
-    """Small CNN on (N,9,9,C) patches: conv3x3(8)+relu -> maxpool2 -> conv3x3(8)+relu
-    -> dense(16)+relu -> dense(1)+sigmoid. Adam, binary cross-entropy. Numpy only."""
+    """Small CNN on (N,win,win,C) patches. Shallow (default): conv3x3(nf1)+relu ->
+    maxpool2 -> conv3x3(nf2)+relu -> dense(nd)+relu -> dense(1). Deep (nf3>0, nd2>0,
+    win=11): conv3x3(nf1)+relu -> conv3x3(nf2)+relu -> maxpool2 -> conv3x3(nf3)+relu
+    -> dense(nd)+relu -> dense(nd2)+relu -> dense(1). Adam; BCE (class) or MSE
+    (regress). Numpy only."""
 
-    def __init__(self, cin, seed=42, regress=False, nf1=8, nf2=8, nd=16, win=9):
+    def __init__(self, cin, seed=42, regress=False, nf1=8, nf2=8, nd=16, win=9, nf3=0, nd2=0):
         self.regress = regress
+        self.deep = nf3 > 0 and nd2 > 0
         self.nf1, self.nf2, self.nd = nf1, nf2, nd
-        fsize = (((win - 2) // 2) - 2) ** 2 * nf2  # flattened conv output size
         rng = np.random.default_rng(seed)
+        sc = lambda fan_in: (3.0 / fan_in) ** 0.5
         self.p = {
-            'W1': rng.standard_normal((3, 3, cin, nf1)) * (3.0 / (9 * cin)) ** 0.5, 'b1': np.zeros(nf1),
-            'W2': rng.standard_normal((3, 3, nf1, nf2)) * (3.0 / (9 * nf1)) ** 0.5, 'b2': np.zeros(nf2),
-            'W3': rng.standard_normal((fsize, nd)) * (fsize ** 0.5) ** -1, 'b3': np.zeros(nd),
-            'W4': rng.standard_normal((nd, 1)) * (nd ** 0.5) ** -1, 'b4': np.zeros(1),
+            'W1': rng.standard_normal((3, 3, cin, nf1)) * sc(9 * cin), 'b1': np.zeros(nf1),
+            'W2': rng.standard_normal((3, 3, nf1, nf2)) * sc(9 * nf1), 'b2': np.zeros(nf2),
         }
+        if self.deep:
+            self.p['W3'] = rng.standard_normal((3, 3, nf2, nf3)) * sc(9 * nf2)
+            self.p['b3'] = np.zeros(nf3)
+            fsize = nf3  # 11x11 -> conv 9 -> conv 7 -> pool 3 -> conv 1 => 1x1*nf3
+            self.p['W4'] = rng.standard_normal((fsize, nd)) * (fsize ** -0.5)
+            self.p['b4'] = np.zeros(nd)
+            self.p['W5'] = rng.standard_normal((nd, nd2)) * (nd ** -0.5)
+            self.p['b5'] = np.zeros(nd2)
+            self.p['W6'] = rng.standard_normal((nd2, 1)) * (nd2 ** -0.5)
+            self.p['b6'] = np.zeros(1)
+        else:
+            fsize = (((win - 2) // 2) - 2) ** 2 * nf2
+            self.p['W3'] = rng.standard_normal((fsize, nd)) * (fsize ** -0.5)
+            self.p['b3'] = np.zeros(nd)
+            self.p['W4'] = rng.standard_normal((nd, 1)) * (nd ** -0.5)
+            self.p['b4'] = np.zeros(1)
         self.m = {k: np.zeros_like(v) for k, v in self.p.items()}
         self.v = {k: np.zeros_like(v) for k, v in self.p.items()}
         self.t = 0
@@ -150,7 +169,6 @@ class TinyCNN:
 
     @staticmethod
     def _pool_fwd(x):
-        # x (N,H,W,C) -> (N,H//2,W//2,C), max over 2x2 blocks, argmax cached
         N, H, W, C = x.shape
         oh, ow = H // 2, W // 2
         xr = x[:, :oh * 2, :ow * 2, :].reshape(N, oh, 2, ow, 2, C)
@@ -171,17 +189,76 @@ class TinyCNN:
         return dx
 
     def _forward(self, X):
-        z1, cols1 = self._conv_fwd(X, self.p['W1'], self.p['b1'])
+        z1, c1 = self._conv_fwd(X, self.p['W1'], self.p['b1'])
         a1 = np.maximum(z1, 0)
-        p2, pool_cache = self._pool_fwd(a1)
-        z2, cols2 = self._conv_fwd(p2, self.p['W2'], self.p['b2'])
+        if self.deep:
+            z2, c2 = self._conv_fwd(a1, self.p['W2'], self.p['b2'])
+            a2 = np.maximum(z2, 0)
+            p3, pcache = self._pool_fwd(a2)
+            z3, c3 = self._conv_fwd(p3, self.p['W3'], self.p['b3'])
+            a3 = np.maximum(z3, 0)
+            f = a3.reshape(a3.shape[0], -1)
+            z4 = f @ self.p['W4'] + self.p['b4']
+            a4 = np.maximum(z4, 0)
+            z5 = a4 @ self.p['W5'] + self.p['b5']
+            a5 = np.maximum(z5, 0)
+            z6 = a5 @ self.p['W6'] + self.p['b6']
+            out = z6 if self.regress else 1.0 / (1.0 + np.exp(-z6))
+            return out, (X, c1, a1, c2, a2, pcache, c3, a3, f, z4, a4, z5, a5)
+        p2, pcache = self._pool_fwd(a1)
+        z2, c2 = self._conv_fwd(p2, self.p['W2'], self.p['b2'])
         a2 = np.maximum(z2, 0)
         f = a2.reshape(a2.shape[0], -1)
         z3 = f @ self.p['W3'] + self.p['b3']
         a3 = np.maximum(z3, 0)
         z4 = a3 @ self.p['W4'] + self.p['b4']
-        prob = z4 if self.regress else 1.0 / (1.0 + np.exp(-z4))
-        return prob, (X, cols1, a1, pool_cache, cols2, a2, f, z3, a3)
+        out = z4 if self.regress else 1.0 / (1.0 + np.exp(-z4))
+        return out, (X, c1, a1, pcache, c2, a2, f, z3, a3)
+
+    def _backward(self, cache, yb, prob):
+        if self.deep:
+            X, c1, a1, c2, a2, pcache, c3, a3, f, z4, a4, z5, a5 = cache
+            n = len(yb)
+            dz6 = (2.0 * (prob - yb) / n) if self.regress else ((prob - yb) / n)
+            dW6 = a5.T @ dz6
+            db6 = dz6.sum(axis=0)
+            da5 = dz6 @ self.p['W6'].T
+            dz5 = da5 * (z5 > 0)
+            dW5 = a4.T @ dz5
+            db5 = dz5.sum(axis=0)
+            da4 = dz5 @ self.p['W5'].T
+            dz4 = da4 * (z4 > 0)
+            dW4 = f.T @ dz4
+            db4 = dz4.sum(axis=0)
+            df = dz4 @ self.p['W4'].T
+            da3 = df.reshape(a3.shape)
+            dz3 = da3 * (a3 > 0)
+            dp3, dW3, db3 = self._conv_bwd(dz3, c3, self.p['W3'], (a2.shape[0], a2.shape[1] // 2, a2.shape[2] // 2, a2.shape[3]))
+            da2 = self._pool_bwd(dp3, pcache)
+            dz2 = da2 * (a2 > 0)
+            da1_, dW2, db2 = self._conv_bwd(dz2, c2, self.p['W2'], a1.shape)
+            dz1 = da1_ * (a1 > 0)
+            _, dW1, db1 = self._conv_bwd(dz1, c1, self.p['W1'], X.shape)
+            return {'W1': dW1, 'b1': db1, 'W2': dW2, 'b2': db2, 'W3': dW3, 'b3': db3,
+                    'W4': dW4, 'b4': db4, 'W5': dW5, 'b5': db5, 'W6': dW6, 'b6': db6}
+        X, c1, a1, pcache, c2, a2, f, z3, a3 = cache
+        n = len(yb)
+        dlogit = (2.0 * (prob - yb) / n) if self.regress else ((prob - yb) / n)
+        dW4 = a3.T @ dlogit
+        db4 = dlogit.sum(axis=0)
+        da3 = dlogit @ self.p['W4'].T
+        dz3 = da3 * (z3 > 0)
+        dW3 = f.T @ dz3
+        db3 = dz3.sum(axis=0)
+        df = dz3 @ self.p['W3'].T
+        da2 = df.reshape(a2.shape)
+        dz2 = da2 * (a2 > 0)
+        p2shape = (a1.shape[0], a1.shape[1] // 2, a1.shape[2] // 2, a1.shape[3])
+        dp2_full, dW2, db2 = self._conv_bwd(dz2, c2, self.p['W2'], p2shape)
+        dp2 = self._pool_bwd(dp2_full, pcache)
+        dz1 = dp2 * (a1 > 0)
+        _, dW1, db1 = self._conv_bwd(dz1, c1, self.p['W1'], X.shape)
+        return {'W1': dW1, 'b1': db1, 'W2': dW2, 'b2': db2, 'W3': dW3, 'b3': db3, 'W4': dW4, 'b4': db4}
 
     def fit(self, X, y, epochs=8, lr=0.01, batch=256):
         y = y.astype(np.float64).reshape(-1, 1)
@@ -193,27 +270,7 @@ class TinyCNN:
                 idx = perm[s:s + batch]
                 xb, yb = X[idx], y[idx]
                 prob, cache = self._forward(xb)
-                Xc, cols1, a1, pool_cache, cols2, a2, f, z3, a3 = cache
-                n = len(idx)
-                if self.regress:
-                    dlogit = 2.0 * (prob - yb) / n  # d MSE / d z4
-                else:
-                    dlogit = (prob - yb) / n
-                dW4 = a3.T @ dlogit
-                db4 = dlogit.sum(axis=0)
-                da3 = dlogit @ self.p['W4'].T
-                dz3 = da3 * (z3 > 0)
-                dW3 = f.T @ dz3
-                db3 = dz3.sum(axis=0)
-                df = dz3 @ self.p['W3'].T
-                da2 = df.reshape(a2.shape)
-                dz2 = da2 * (a2 > 0)
-                p2shape = (a1.shape[0], a1.shape[1] // 2, a1.shape[2] // 2, a1.shape[3])
-                dp2_full, dW2, db2 = self._conv_bwd(dz2, cols2, self.p['W2'], p2shape)
-                dp2 = self._pool_bwd(dp2_full, pool_cache)
-                dz1 = dp2 * (a1 > 0)
-                _, dW1, db1 = self._conv_bwd(dz1, cols1, self.p['W1'], Xc.shape)
-                grads = {'W1': dW1, 'b1': db1, 'W2': dW2, 'b2': db2, 'W3': dW3, 'b3': db3, 'W4': dW4, 'b4': db4}
+                grads = self._backward(cache, yb, prob)
                 self.t += 1
                 for k, g in grads.items():
                     self.m[k] = 0.9 * self.m[k] + 0.1 * g

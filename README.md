@@ -34,7 +34,7 @@ unchanged.)
 `tools/verify_topdown.py` checks, from above against the DOM surface, that every
 on-structure OSM vertex is visible (`height ≥ robust DOM − 1 m`, where the robust
 DOM is the 5×5 m window median, so lamp/tree pixels don't cause false alarms):
-result in `data/raw/topdown_metrics.json` — 644 on-structure vertices, **0
+result in `data/raw/topdown_metrics.json` — 533 on-structure vertices, **0
 unclamped buried** (the flagged ones are clamp-rejections of DOM outliers or
 intentional flat-deck snaps of `layer=1` inside the bridge polygon). Overlay
 image: `data/raw/topdown_dom_overlay.png` (DOM height colors + all OSM elements;
@@ -42,9 +42,9 @@ flagged vertices in red).
 
 Controls (Google Earth style, three.js `OrbitControls` defaults): **left-drag
 orbit, right-drag pan, wheel zoom**. Panel: terrain toggle (off by default —
-light-gray background; optional DGM or DOM terrain mesh), height-color
-mode (official palette), area/line toggles; hover shows DGM/DOM at the cursor
-when the terrain is visible.
+light-gray background; optional DGM / DOM / DOM-filtered / top-hat / CNN-target
+terrain mesh), height-color mode (official palette), area/line toggles; hover
+shows DGM/DOM at the cursor when the terrain is visible.
 
 Tests (run before every push):
 
@@ -162,14 +162,20 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    so the model must keep them by generalization. The **best model is chosen by
    5-fold CV AUC** among logistic regression, random forest (7×7 m window
    features) and a small **numpy CNN** (conv3x3(8)→maxpool→conv3x3(8)→MLP on raw
-   9×9×2 patches of DOM−DGM and local std): logreg 1.0000, rf 1.0000, cnn 0.9913
+   9×9×2 patches of DOM−DGM and local std): logreg 1.0000, rf 1.0000, cnn 0.9944
    → logreg shipped. It predicts an object mask for all elevated cells
-   (`data/dom_object_mask.bin`, 114k cells). **Protected surfaces are never
+   (`data/dom_object_mask.bin`, 113k cells). **Protected surfaces are never
    masked** (`protected_surface_mask` in `tools/heightfield.py`): bridge decks,
-   `layer=1` areas, elevated road areas (p25 of masked DOM−DGM ≥ 1 m **and**
+   `layer=1` areas, elevated road areas (median of masked DOM−DGM ≥ 1 m **and**
    median 3×3 local std < 0.8 m — real ramps/embankments are flat plateaus,
    tree canopy is bumpy), buildings, and 7 m buffers around ramp lines — there
-   the DOM is the annotation we keep. The viewer ORs all masks **plus a
+   the DOM is the annotation we keep. Exception: **object spikes standing ON a
+   protected surface** (lamps/trees/masts on a deck or embankment) are detected
+   by `protected_surface_spikes` (cell ≥ 2 m above the local 9×9 m median of the
+   protected surface, buildings excluded) and flattened to that median, so
+   e.g. the parking way/949520998 and the traffic island way/1034305118 on the
+   deck render spike-free while the deck/embankment itself (way/1225735844)
+   stays elevated. The viewer ORs all masks **plus a
    catch-all**: any cell ≥ 2 m above the DGM outside protected surfaces is an
    object spike and masked. The geometric mask also grows **DOM-derived tree
    crowns** (elevated cells within 14 m of a mapped tree, cap) and **vegetation
@@ -188,41 +194,52 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    object) — small bumps (lamps, masts, tree crowns, cars) are flagged, wide
    flat surfaces (roads, decks, embankments) survive. Clearing afterwards:
    bridges/`layer=1`/buildings fully, elevated road areas only in a 3 m **edge
-   band** (feature edges, e.g. way/1281760557, must survive — 0/7,599 edge cells
+   band** (feature edges, e.g. way/1281760557, must survive — 0/4,565 edge cells
    masked), 7 m buffers only around **ramp** lines, so narrow ramp ribbons stay
-   protected while objects on ground-level roads are caught (4,892/9,030
-   ground-road object cells; 488/6,771 interior object cells on elevated areas).
-   Ships as `data/dom_tophat_mask.bin` (100k cells) and is OR-ed with the other
-   two masks. The terrain radio has a **DOM top-hat** view (filtered field,
-   detected cells black).
+   protected while objects on ground-level roads are caught (1,017/3,921
+   ground-road object cells; 24/6,643 interior object cells on elevated areas).
+   Ships as `data/dom_tophat_mask.bin` (85k cells) and is OR-ed with the other
+   two masks. The terrain radio has a **DOM top-hat** view (filtered field).
    **Goal & stress test.** The filtered DOM should look like *DGM + buildings +
    ramps/embankments/bridges* — i.e. DOM minus trees/lamps/masts (and cars), so
    in residential areas it looks as if you just added buildings. Verified on
    **residential roads** (`tools/verify_residential.py` →
    `data/raw/residential_metrics.json`, guarded by `test_residential_filter_stress`
-   in the test suite): on ground-level residential cells (20,361 road cells minus
-   annotated surfaces/buildings = 15,199 benchmark cells) the unmasked DOM matches
-   the DGM with median 0.02 m, p95 0.96 m; after filtering, |DOM−DGM| p95 = 0.80 m.
-   **Buildings are kept**: 0.03 % of 70,624 building cells masked, unmasked building
-   cells sit at median 18.4 m DOM−DGM (97.9 % > 3 m).
-   **DOM → CNN → filtered elevations.** `tools/learn_cnn_height.py` trains the small
-   numpy CNN as a **regressor** on 9×9 m patches of (DOM−DGM, local std), target =
-   height above DGM (0 on ground, roof height on buildings); it is trained **only on
-   residential areas + building footprints** — ramps/bridges are held out and kept by
-   the protected-surface rule at write time. Architecture search by 3-fold CV RMSE:
-   current 2×conv+dense (8/8/16 filters) 2.30 m, wider (16/16/32) 2.82 m, bigger
-   11×11 patches 3.48 m → **no more layers needed; the current net wins**. Ships
-   `data/dom_cnn_height.bin` (float32 grid); CV RMSE 2.32 m, on residential ground
-   median |CNN−DGM| = 0.15 m. The viewer shows it as the "DOM filtered" terrain; OSM
-   default elevations use the strict rule-based filtered DOM (`domf_grid`), so ground
-   stays exactly at the DGM.
+   in the test suite): on 20,361 ground-level residential cells (annotated
+   surfaces already excluded) the unmasked DOM matches the DGM with median
+   0.02 m, p95 1.30 m; after filtering, |filtered DOM−DGM| median 0.00 m,
+   p95 = 1.06 m, max 2.76 m (the 42.9 % masked cells are the object spikes,
+   median 9.82 m above the DGM).
+   **Buildings are kept**: 0.02 % of 89,286 building cells masked, unmasked
+   building cells sit at median 18.4 m DOM−DGM (98.1 % > 3 m).
+   **Validation areas** (`test_protected_area_validation`): way/949520998
+   (parking, layer=1) and way/1034305118 (traffic island, layer=1) on the deck
+   must have **no spikes** above their own surface in the final elevation grid
+   (every raw on-deck spike is masked); the embankment way/1225735844 must stay
+   elevated (median 2.49 m above the DGM) and spike-free.
+   **DOM → CNN → filtered elevations.** `tools/learn_cnn_height.py` trains a **deep
+   numpy CNN regressor** — conv3x3(8)→conv3x3(8)→maxpool2→conv3x3(8)→dense16→dense8→dense1
+   on 11×11 m patches of (DOM−DGM, local std), target = height above DGM (0 on ground,
+   spike-cleaned DOM−DGM on protected surfaces, roof height on buildings); it is
+   trained **only on residential areas + building footprints** (24k cells) —
+   ramps/bridges are held out and kept by the protected-surface rule at write time.
+   Architecture search by 3-fold CV RMSE: shallow 9×9 2×conv+dense (8/8/16) 3.88 m,
+   **deep 11×11 conv8-8-pool-conv8 dense16-8 2.02 m → shipped** (winner). At write
+   time the combined object mask is applied off protected surfaces (masked cells fall
+   back to the DGM) and on protected surfaces the spike-cleaned DOM is used. Ships
+   `data/dom_cnn_height.bin` (float32 grid, CV RMSE 2.02 m; on residential ground
+   median |CNN−DGM| = 0.06 m, p90 = 0.94 m) plus `data/dom_train_target.bin` (the
+   absolute training-target grid, shown by the `domt` terrain radio). The viewer
+   shows the CNN grid as the "DOM filtered" terrain; OSM default elevations use the
+   strict rule-based filtered DOM (`domf_grid`), so ground stays exactly at the DGM.
    DGM and DOM have **zero offset**: identical grid (600×600 @ 1 m, origin
    386757/5814001, EPSG:25833) and identical vertical datum (DHHN2016), so per-cell
    DOM−DGM is a true height difference. All heights are clamped to
    `[DGM, maxDeckMedian + 3 m]`. The rendered mesh keeps the **original OSM
    vertices, unmodified and in order** (vertex→height 1:1). All other vertices get the
    **filtered DOM** (`domf`: strictly the DGM everywhere except protected surfaces,
-   where it is the DOM — i.e. a DGM annotated by the DOM for structures only)
+   where it is the spike-cleaned DOM — i.e. a DGM annotated by the DOM for
+   structures only, without lamps/trees standing on them)
    sampled at the vertex (2 m inset for polygons) — so residential roads render
    exactly flat at the DGM, while embankments/bridges follow the DOM. Exception:
    inside the bridge footprint (without `layer=1`) and for negative `layer` the
@@ -258,11 +275,13 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    defaults: left-drag orbits/rotates around the target, right-drag pans,
    mouse wheel zooms (dolly); middle-drag pans as well. Terrain radio: off /
    DGM / DOM / **DOM filtered (CNN elevations)** / **DOM top-hat**
-   (SOTA morphological filter) — the filtered views show the cleaned
-   surface in height colors (filtered cells are filled with the ground-level
-   elevation, not black): `domf` is the CNN output grid `data/dom_cnn_height.bin`
-   (DOM → CNN → filtered elevations, see below), `domth` is the top-hat-filtered
-   DOM. OSM surfaces use an
+   (SOTA morphological filter) / **CNN training target** — the filtered views
+   show the cleaned surface in height colors (filtered cells are filled with
+   the ground-level elevation, not black): `domf` is the CNN output grid
+   `data/dom_cnn_height.bin` (DOM → CNN → filtered elevations, see below),
+   `domth` is the top-hat-filtered DOM, `domt` is the regression target grid
+   `data/dom_train_target.bin` (DGM + spike-cleaned DOM on protected surfaces).
+   OSM surfaces use an
    **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
    fake "shadow") with a procedural **asphalt texture** (world-anchored UVs,
    4 m repeat, high-contrast noise, multiplied with the per-class vertex

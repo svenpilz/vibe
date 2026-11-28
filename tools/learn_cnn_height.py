@@ -20,16 +20,26 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import heightfield as hf
-from learn_dom_mask import TinyCNN, load_grid_np, patches, RC
+from learn_dom_mask import TinyCNN, load_grid_np, patches
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(REPO, 'data')
 
+RC = 5           # patch radius -> 11x11x2 patches for the deep CNN (deep
+                 # architecture won the CV comparison on residential data)
 EPOCHS_CV = 8
 EPOCHS_FINAL = 14
 LR = 0.02
 BATCH = 256
-MAX_TRAIN = 80000
+MAX_TRAIN = 24000
+N_BLD_MAX = 12000
+
+
+def deep_cnn(cin):
+    """Deep 11x11 CNN regressor: conv8 -> conv8 -> maxpool2 -> conv8 ->
+    dense16 -> dense8 -> dense1 (winner of the 3-fold CV architecture
+    comparison on residential areas + buildings)."""
+    return TinyCNN(cin, regress=True, win=2 * RC + 1, nf1=8, nf2=8, nd=16, nf3=8, nd2=8)
 
 
 def main():
@@ -44,9 +54,6 @@ def main():
     protected = np.frombuffer(bytes(hf.protected_surface_mask(
         (h_dom, dom.reshape(-1)), (h_dgm, dgm.reshape(-1)), osm, geom)),
         dtype=bool).reshape(nr, nc)
-    # target: strict filtered elevation as height-above-DGM (DOM on protected
-    # surfaces, 0 elsewhere)
-    target = np.where(protected, dom - dgm, 0.0)
     valid = (dom != nodata) & (dgm != nodata)
     building = np.zeros((nr, nc), dtype=bool)
     for poly in hf.building_polys():
@@ -61,11 +68,20 @@ def main():
                 e = h_dom['origin_x'] + (col + 0.5) * cs
                 if hf.point_in_poly(e, n, poly):
                     building[row, col] = True
+    # on protected non-building surfaces, flatten object spikes (lamps/trees on
+    # decks/embankments) to the local surface median: the target is the surface,
+    # not the objects standing on it
+    _, cleaned_flat = hf.protected_surface_spikes(
+        (h_dom, dom.reshape(-1)), bytes(protected.reshape(-1)), bytes(building.reshape(-1)))
+    cleaned = np.array(cleaned_flat, dtype=np.float64).reshape(nr, nc)
+    # target: strict filtered elevation as height-above-DGM (spike-cleaned DOM
+    # on protected surfaces, 0 elsewhere)
+    target = np.where(protected, cleaned - dgm, 0.0)
     res = np.frombuffer(bytes(hf.residential_road_mask(osm, h_dom, 3.0)), dtype=bool).reshape(nr, nc)
 
     std3 = np.array(hf.local_std3(dom.reshape(-1), nc, nr), dtype=np.float64).reshape(nr, nc)
     diff = dom - dgm
-    P = patches(diff, std3)  # aligned to [RC:-RC] inner grid
+    P = patches(diff, std3, rc=RC)  # aligned to [RC:-RC] inner grid
     slc = slice(RC, -RC)
     P_s = P
     tgt_s = target[slc, slc]
@@ -82,7 +98,7 @@ def main():
     idx_res = np.argwhere(train_mask & ~bld_s)
     idx_bld = np.argwhere(train_mask & bld_s)
     rng = np.random.default_rng(7)
-    n_bld = min(len(idx_bld), 30000)
+    n_bld = min(len(idx_bld), N_BLD_MAX)
     idx = np.concatenate([idx_res, idx_bld[rng.choice(len(idx_bld), n_bld, replace=False)]])
     if len(idx) > MAX_TRAIN:
         idx = idx[rng.choice(len(idx), MAX_TRAIN, replace=False)]
@@ -99,14 +115,14 @@ def main():
     kf = KFold(n_splits=3, shuffle=True, random_state=42)
     rmses = []
     for tr, te in kf.split(X):
-        m = TinyCNN(X.shape[-1], regress=True).fit(X[tr], y_n[tr], epochs=EPOCHS_CV, lr=LR, batch=BATCH)
+        m = deep_cnn(X.shape[-1]).fit(X[tr], y_n[tr], epochs=EPOCHS_CV, lr=LR, batch=BATCH)
         pred = np.empty(len(te))
         for s in range(0, len(te), 4096):
             pred[s:s + 4096] = m.predict_proba(X[te][s:s + 4096])
         rmses.append(float(np.sqrt((((pred * y_std + y_mean) - y[te]) ** 2).mean())))
     print(f'cnn regression CV RMSE (height above DGM): {np.mean(rmses):.4f} +/- {np.std(rmses):.4f} m')
 
-    model = TinyCNN(X.shape[-1], regress=True).fit(X, y_n, epochs=EPOCHS_FINAL, lr=LR, batch=BATCH)
+    model = deep_cnn(X.shape[-1]).fit(X, y_n, epochs=EPOCHS_FINAL, lr=LR, batch=BATCH)
 
     # predict the whole inner grid in batches, add DGM back -> absolute
     # elevations; on protected surfaces (bridges/ramps - unseen in training)
@@ -121,7 +137,15 @@ def main():
     heights = dgm.copy()
     heights[~valid] = nodata
     heights[slc, slc][valid_s] = dgm[slc, slc][valid_s] + pred_s[valid_s]
-    heights[protected & valid] = dom[protected & valid]
+    heights[protected & valid] = cleaned[protected & valid]
+    # off protected surfaces, cells the combined object mask flags (geom +
+    # learned + top-hat + catch-all spike >= 2 m above DGM) fall back to the
+    # DGM - the CNN only fills ground-level elevation where nothing is masked
+    comb = np.frombuffer(bytes(hf.combined_dom_mask(
+        (h_dom, dom.reshape(-1)), objects, (h_dgm, dgm.reshape(-1)), osm)),
+        dtype=bool).reshape(nr, nc)
+    offprot = valid & ~protected
+    heights[offprot] = np.where(comb[offprot], dgm[offprot], heights[offprot])
 
     # metrics vs the strict reference: residential ground, buildings (trained),
     # and held-out ramps/bridges (generalization check on the raw CNN output)
@@ -133,10 +157,10 @@ def main():
     heldout[slc, slc] = heldout[slc, slc] & valid_s
     raw_pred = dgm + np.where(valid, 0.0, np.nan)
     raw_pred[slc, slc][valid_s] = dgm[slc, slc][valid_s] + pred_s[valid_s]
-    err_held = raw_pred[heldout] - dom[heldout]
+    err_held = raw_pred[heldout] - cleaned[heldout]  # vs spike-cleaned surface on protected
     metrics = {
-        'model': 'TinyCNN regression (conv3x3(8)->maxpool2->conv3x3(8)->dense16->dense1) on 9x9x2 patches (DOM-DGM, local std)',
-        'target': 'height above DGM: 0 on ground (DGM), DOM-DGM on buildings (roof); ramps/bridges held out of training',
+        'model': 'deep TinyCNN regression (conv3x3(8)->conv3x3(8)->maxpool2->conv3x3(8)->dense16->dense8->dense1) on 11x11x2 patches (DOM-DGM, local std); winner of 3-fold CV architecture comparison',
+        'target': 'height above DGM: 0 on ground (DGM), spike-cleaned DOM-DGM on protected surfaces (buildings keep roof height); ramps/bridges held out of training',
         'cv_rmse_m': round(float(np.mean(rmses)), 4),
         'epochs_final': EPOCHS_FINAL,
         'train_cells': int(len(y)),
@@ -152,11 +176,20 @@ def main():
         f.write(heights.astype('<f4').tobytes())
     with open(os.path.join(DATA, 'dom_cnn_height.json'), 'w', encoding='utf-8') as f:
         json.dump(metrics, f, indent=2)
+    # training target as absolute elevations (DGM on ground, DOM on protected
+    # surfaces/building roofs) for the viewer's "training target" radio
+    train_target = dgm.copy()
+    train_target[~valid] = nodata
+    train_target[protected & valid] = cleaned[protected & valid]
+    with open(os.path.join(DATA, 'dom_train_target.bin'), 'wb') as f:
+        f.write(train_target.astype('<f4').tobytes())
+    with open(os.path.join(DATA, 'dom_train_target.json'), 'w', encoding='utf-8') as f:
+        json.dump({k: h_dom[k] for k in ('ncols', 'nrows', 'cellsize', 'origin_x', 'origin_y', 'nodata')}, f, indent=2)
     print('ground residential RMSE vs DGM: %.4f m, max abs %.4f m' % (metrics['ground_residential_rmse_m'], metrics['ground_residential_max_abs_m']))
     print('buildings RMSE vs DOM: %.4f m' % metrics['buildings_rmse_m'])
     print('held-out ramps/bridges raw CNN RMSE vs DOM: %.4f m' % metrics['heldout_ramps_bridges_raw_cnn_rmse_m'])
     print('target standardization: mean %.2f std %.2f' % (y_mean, y_std))
-    print('wrote data/dom_cnn_height.bin + .json')
+    print('wrote data/dom_cnn_height.bin + .json and data/dom_train_target.bin + .json')
 
 
 if __name__ == '__main__':

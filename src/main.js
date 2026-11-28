@@ -202,6 +202,7 @@ function rebuildOsm() {
   const terrainLabel = state.terrain === 'none' ? 'off'
     : state.terrain === 'domf' ? `DOM filtered - CNN elevations (height colors ${state.heightColors ? 'on' : 'off'})`
     : state.terrain === 'domth' ? `DOM top-hat (height colors ${state.heightColors ? 'on' : 'off'})`
+    : state.terrain === 'domt' ? `CNN training target - DGM + DOM on protected (height colors ${state.heightColors ? 'on' : 'off'})`
     : `${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'})`;
   statusEl.textContent = `terrain ${terrainLabel} | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines}${nErrors ? ` | build errors ${nErrors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
 }
@@ -251,7 +252,7 @@ function wireUi() {
 (async () => {
   try {
     wireUi();
-    const [dgm, dom, osmData, objData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dom, osmData, objData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_friedenauer_bruecke'),
       loadGrid('data/dom_friedenauer_bruecke'),
       loadJson('data/osm_friedenauer_bruecke.geojson'),
@@ -261,6 +262,7 @@ function wireUi() {
       loadU8('data/protected_mask'),
       loadU8('data/vegetation_mask'),
       loadGrid('data/dom_cnn_height'),
+      loadGrid('data/dom_train_target'),
       loadJson('data/raw/dom_height_lut.json'),
       loadJson('data/raw/dgm_height_lut.json'),
     ]);
@@ -304,6 +306,9 @@ function wireUi() {
     samplers.domf = makeSampler(grids.domfStrict);
     grids.domf = cnnHeight && cnnHeight.values ? cnnHeight : grids.domfStrict;
     luts.domf = luts.dom;
+    grids.domt = trainTarget;
+    samplers.domt = makeSampler(grids.domt);
+    luts.domt = luts.dom;
     bridgePolys = buildBridgePolys(osm);
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
     assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn);

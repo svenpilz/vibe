@@ -656,6 +656,85 @@ class TestSampler(unittest.TestCase):
         self.assertGreater(tot, 100)
         self.assertEqual(masked, 0, 'building way/102448047 must be preserved (never masked)')
 
+    def test_protected_area_validation(self):
+        """Validation areas on/near the bridge: way/949520998 (parking, layer=1)
+        and way/1034305118 (traffic island, layer=1) must have NO spikes above
+        their own deck surface in the final elevation grid, and every raw
+        on-deck spike must be masked. The embankment way/1225735844 must be
+        preserved (stays elevated above the DGM) while its spikes are gone."""
+        h, domv = self.dom
+        _, dgmv = self.dgm
+        cs = h['ncols'] and h['cellsize']
+        nc = h['ncols']
+        mask = hf.combined_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
+        geom = hf.build_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
+        prot = hf.protected_surface_mask(self.dom, self.dgm, self.osm, geom)
+        domf = hf.domf_grid(self.dom, self.dgm, self.osm, mask)
+        cnn_path = os.path.join(REPO, 'data', 'dom_cnn_height.bin')
+        final = hf.load_grid('dom_cnn_height') if os.path.exists(cnn_path) else domf
+
+        def cells_in(poly):
+            xs = [q[0] for q in poly]
+            ys = [q[1] for q in poly]
+            out = []
+            for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                             min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+                n = h['origin_y'] + (row + 0.5) * cs
+                for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                                 min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                    e = h['origin_x'] + (col + 0.5) * cs
+                    if hf.point_in_poly(e, n, poly):
+                        out.append((row, col))
+            return out
+
+        def med(vals):
+            s = sorted(vals)
+            return s[len(s) // 2]
+
+        def local_spikes(cells, vals):
+            cellset = set(cells)
+            bad = 0
+            for row, col in cells:
+                loc = [vals[(row + dr) * nc + (col + dc)]
+                       for dr in (-2, -1, 0, 1, 2) for dc in (-2, -1, 0, 1, 2)
+                       if (row + dr, col + dc) in cellset]
+                if vals[row * nc + col] - med(loc) >= hf.STRUCT_DIFF:
+                    bad += 1
+            return bad
+
+        # areas that must have no spikes above their own deck level
+        for wid in (949520998, 1034305118):
+            poly = hf.raw_way_poly(wid)
+            self.assertIsNotNone(poly, f'way/{wid} must be in the raw bbox OSM')
+            cells = cells_in(poly)
+            self.assertGreater(len(cells), 50)
+            idx = [r * nc + c for r, c in cells]
+            raw_spikes = local_spikes(cells, domv)
+            self.assertGreater(raw_spikes, 0,
+                               f'way/{wid}: raw DOM must contain on-deck spikes for this validation to be meaningful')
+            unmasked = [i for r, c in cells for i in [r * nc + c]
+                        if domv[i] - med([domv[(r + dr) * nc + (c + dc)]
+                                          for dr in (-2, -1, 0, 1, 2) for dc in (-2, -1, 0, 1, 2)
+                                          if (r + dr, c + dc) in set(cells)]) >= hf.STRUCT_DIFF
+                        and not mask[i]]
+            self.assertEqual(unmasked, [], f'way/{wid}: every on-deck spike must be masked')
+            fh, fv = final
+            self.assertEqual(local_spikes(cells, fv), 0,
+                             f'way/{wid}: final elevation grid must have no spikes above deck level')
+
+        # embankment must be preserved (elevated) but spike-free
+        f = next(f for f in self.osm['features'] if f['properties'].get('osm_id') == 1225735844)
+        poly = hf.project_ring(hf.geojson_rings(f)[0])
+        cells = cells_in(poly)
+        self.assertGreater(len(cells), 100)
+        idx = [r * nc + c for r, c in cells]
+        fh, fv = final
+        elev = med([fv[i] - dgmv[i] for i in idx])
+        self.assertGreaterEqual(elev, 1.0,
+                                'way/1225735844 embankment must stay elevated (preserved by the filter)')
+        self.assertEqual(local_spikes(cells, fv), 0,
+                         'way/1225735844: embankment surface kept, object spikes filtered')
+
     def test_topdown_visibility(self):
         with open(os.path.join(RAW, 'topdown_metrics.json'), encoding='utf-8') as f:
             m = json.load(f)

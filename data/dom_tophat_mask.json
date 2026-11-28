@@ -10,23 +10,23 @@
   ],
   "threshold_m": 2.0,
   "diff_min_m": 1.0,
-  "masked_cells": 84883,
+  "masked_cells": 84874,
   "elevated_cells": 226420,
   "lamp_tree_covered": [
-    31655,
-    40006
+    31650,
+    39983
   ],
   "protected_road_edge_cells_masked": [
     0,
-    3106
+    4565
   ],
   "protected_road_interior_cells_masked": [
     24,
-    5584
+    6643
   ],
   "ground_road_object_cells_masked": [
-    1021,
-    6401
+    1017,
+    3921
   ],
   "note": "1 = detected object bump (narrower than the structuring element); bridges, elevated/layer=1 road areas, ramp-line buffers and buildings cleared; ground-level roads stay filterable.",
   "ncols": 600,

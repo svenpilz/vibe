@@ -1,5 +1,5 @@
 {
-  "cells": 99094,
+  "cells": 102129,
   "note": "1 = protected annotated surface (bridge / layer=1 / elevated road area / building / ramp-line buffer); the DOM is kept there, never masked",
   "ncols": 600,
   "nrows": 600,

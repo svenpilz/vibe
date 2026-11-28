@@ -121,11 +121,13 @@ RAMP_LINE_BUFFER_M = 7.0  # buffer around ramp lines that counts as protected su
 
 def combined_dom_mask(dom_grid, objects, dgm_grid=None, osm=None):
     """Geometric lamp/tree mask (with DOM-derived crown expansion) OR learned
-    object mask OR top-hat object mask, PLUS the catch-all: every cell elevated
-    >= STRUCT_DIFF above the DGM that is not on a protected surface (bridges,
-    layer=1, elevated road areas, buildings, ramp-line buffers) is an object
-    spike and gets masked. Result: the filtered DOM equals the DGM everywhere
-    except on annotated structures."""
+    object mask OR top-hat object mask, PLUS object spikes standing ON protected
+    surfaces (lamps/trees on a deck or embankment, relative to the local surface
+    median), PLUS the catch-all: every cell elevated >= STRUCT_DIFF above the
+    DGM that is not on a protected surface (bridges, layer=1, elevated road
+    areas, buildings, ramp-line buffers) is an object spike and gets masked.
+    Result: the filtered DOM equals the DGM everywhere except on annotated
+    structures, and on structures only their surface (no lamp/tree spikes)."""
     geom = build_dom_mask(dom_grid, objects, dgm_grid=dgm_grid, osm=osm)
     _, learned = load_learned_mask()
     _, tophat = load_tophat_mask()
@@ -134,8 +136,9 @@ def combined_dom_mask(dom_grid, objects, dgm_grid=None, osm=None):
         h, domv = dom_grid
         _, dgmv = dgm_grid
         prot = protected_surface_mask(dom_grid, dgm_grid, osm, geom)
+        spikes, _ = protected_surface_spikes(dom_grid, prot, building_mask(h))
         for i in range(len(combined)):
-            if not combined[i] and not prot[i] and domv[i] - dgmv[i] >= STRUCT_DIFF:
+            if spikes[i] or (not combined[i] and not prot[i] and domv[i] - dgmv[i] >= STRUCT_DIFF):
                 combined[i] = 1
     return combined
 
@@ -257,9 +260,10 @@ def residential_road_mask(osm, h, line_buffer_m=3.0):
     return mask
 
 
-PROTECTED_AREA_P25_M = 1.0   # area:highway polygon whose 25th percentile of masked DOM-DGM
-                             # >= this is elevated (ramps/embankments); p25 is robust to
-                             # tree crowns inside ground-level residential areas
+PROTECTED_AREA_DIFF_M = 1.0  # area:highway polygon whose median of masked DOM-DGM
+                             # >= this is elevated (ramps/embankments); the median
+                             # plus the flatness test below separates flat elevated
+                             # surfaces from bumpy tree canopy in residential areas
 PROTECTED_AREA_STD_M = 0.8   # ...and whose median 3x3 local DOM std is below this: real
                              # elevated surfaces are flat plateaus, tree canopy is bumpy
 
@@ -282,7 +286,7 @@ def local_std3(domv, nc, nr):
 
 def area_elevated(dom_grid, dgm_grid, poly, obj_mask=None, inset=2.0, std=None):
     """True if the polygon is an elevated surface (ramp/embankment/deck-like):
-    p25 of masked DOM-DGM >= PROTECTED_AREA_P25_M AND median local std below
+    median of masked DOM-DGM >= PROTECTED_AREA_DIFF_M AND median local std below
     PROTECTED_AREA_STD_M (flat plateau, not tree canopy). Pass a precomputed
     std=local_std3(...) when testing many polygons."""
     h, domv = dom_grid
@@ -309,15 +313,16 @@ def area_elevated(dom_grid, dgm_grid, poly, obj_mask=None, inset=2.0, std=None):
         return False
     diffs.sort()
     stds.sort()
-    p25 = diffs[int(0.25 * (len(diffs) - 1))]
+    d50 = diffs[len(diffs) // 2]
     s50 = stds[len(stds) // 2]
-    return p25 >= PROTECTED_AREA_P25_M and s50 < PROTECTED_AREA_STD_M
+    return d50 >= PROTECTED_AREA_DIFF_M and s50 < PROTECTED_AREA_STD_M
 
 
 def protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask=None):
     """Cells on protected, annotated surfaces: man_made=bridge polygons, layer=1
-    area:highway polygons, elevated area:highway polygons (p25 of masked DOM-DGM
-    >= PROTECTED_AREA_P25_M), building footprints, and RAMP_LINE_BUFFER_M around
+    area:highway polygons, elevated area:highway polygons (median of masked
+    DOM-DGM >= PROTECTED_AREA_DIFF_M), building footprints, and
+    RAMP_LINE_BUFFER_M around
     ramp lines. The DOM is kept there by design (bridges/ramps/embankments
     annotate the DGM); everywhere else the filtered DOM should reproduce the
     DGM."""
@@ -374,14 +379,88 @@ def protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask=None):
     return mask
 
 
+def building_mask(h):
+    """Cell mask of building footprints (from the raw bbox OSM XML)."""
+    mask = bytearray(h['ncols'] * h['nrows'])
+    cs = h['cellsize']
+    for poly in building_polys():
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                         min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                             min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if point_in_poly(e, n, poly):
+                    mask[row * h['ncols'] + col] = 1
+    return mask
+
+
+def protected_surface_spikes(dom_grid, prot_mask, bld_mask, win=4):
+    """Object spikes standing ON protected surfaces: cells on protected
+    non-building areas (bridge decks, layer=1 areas, elevated road areas, ramp
+    buffers) whose DOM is >= STRUCT_DIFF above the local window median of that
+    protected surface (lamps/trees/masts on a deck or embankment). Returns
+    (spike_mask, cleaned_vals) where cleaned_vals replaces spike cells by the
+    window median. Buildings are excluded - their roofs are legitimate height."""
+    h, domv = dom_grid
+    nc, nr = h['ncols'], h['nrows']
+    nodata = h['nodata']
+    spikes = bytearray(nc * nr)
+    cleaned = list(domv)
+    for row in range(nr):
+        for col in range(nc):
+            idx = row * nc + col
+            if not prot_mask[idx] or bld_mask[idx] or domv[idx] == nodata:
+                continue
+            vals = []
+            for rr in range(max(0, row - win), min(nr, row + win + 1)):
+                base = rr * nc
+                for cc in range(max(0, col - win), min(nc, col + win + 1)):
+                    j = base + cc
+                    if prot_mask[j] and not bld_mask[j] and domv[j] != nodata:
+                        vals.append(domv[j])
+            if len(vals) < 5:
+                continue
+            vals.sort()
+            med = vals[len(vals) // 2]
+            if domv[idx] - med >= STRUCT_DIFF:
+                spikes[idx] = 1
+                cleaned[idx] = med
+    return spikes, cleaned
+
+
+def raw_way_poly(wid):
+    """UTM33 ring of a way from the raw bbox OSM XML - for validation areas that
+    are not part of the app's filtered OSM extract (e.g. parking lots)."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(os.path.join(DATA, 'raw', 'osm_friedenauer_bruecke_bbox.osm')).getroot()
+    nodes = {n.get('id'): n for n in root.findall('node')}
+    for w in root.findall('way'):
+        if w.get('id') != str(wid):
+            continue
+        coords = []
+        for nd in w.findall('nd'):
+            nn = nodes.get(nd.get('ref'))
+            if nn is not None:
+                coords.append(wgs84_to_utm33(float(nn.get('lat')), float(nn.get('lon'))))
+        if coords:
+            return coords
+    return None
+
+
 def domf_grid(dom_grid, dgm_grid, osm, obj_mask=None):
     """Filtered DOM used for elevations: the DOM on protected surfaces
-    (bridges, layer=1, elevated road areas, buildings, ramp-line buffers), the
-    DGM everywhere else - i.e. a DGM annotated by the DOM for structures only."""
+    (bridges, layer=1, elevated road areas, buildings, ramp-line buffers) with
+    object spikes on those surfaces (lamps/trees on a deck or embankment)
+    flattened to the local surface median, the DGM everywhere else - i.e. a
+    DGM annotated by the DOM for structures only."""
     h, domv = dom_grid
     _, dgmv = dgm_grid
     prot = protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask)
-    return (h, [domv[i] if prot[i] else dgmv[i] for i in range(len(domv))])
+    _, cleaned = protected_surface_spikes(dom_grid, prot, building_mask(h))
+    return (h, [cleaned[i] if prot[i] else dgmv[i] for i in range(len(domv))])
 
 
 def mask_at(mask, h, e, n):

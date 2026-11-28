@@ -4,7 +4,7 @@
   "cv_auc_all": {
     "logreg": 1.0,
     "rf": 1.0,
-    "cnn": 0.9913
+    "cnn": 0.9944
   },
   "threshold": 0.5,
   "window_radius_m": 3,
@@ -28,7 +28,7 @@
     "fn": 0,
     "accuracy": 1.0
   },
-  "masked_cells": 113921,
+  "masked_cells": 112943,
   "elevated_cells": 221635,
   "note": "1 = predicted object bump; 0 = kept. OR with the geometric mask; protected surfaces (bridges/layer=1/elevated areas/buildings/ramp lines) never masked.",
   "ncols": 600,
