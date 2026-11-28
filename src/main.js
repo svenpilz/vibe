@@ -340,26 +340,30 @@ function wireUi() {
     // layer) road lines/areas - there a DGM dune must not rise over the road
     const bridgeMask = dilateMask(rasterizePolysMask(dom.header, bridgePolys),
                                   dom.header.ncols, dom.header.nrows, 2);
-    const lowPts = [];
+    const lowMask = new Uint8Array(dom.header.ncols * dom.header.nrows);
     for (const f of renderFeatures) {
       const p = f.properties;
       if (p.layer !== undefined && String(p.layer) !== '0') continue;
       if (!p.highway && !p['area:highway']) continue;
-      const rings = f.geometry.type === 'LineString' ? [f.geometry.coordinates]
-        : ringsOf(f);
-      for (const ringWgs of rings) {
-        const pts = projectRing(ringWgs);
-        const closed = pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1];
-        const seq = closed ? pts.slice(0, -1) : pts;
-        for (let i = 0; i < seq.length; i++) {
-          const [x0, z0] = seq[i];
-          const [x1, z1] = seq[(i + 1) % seq.length];
-          const steps = Math.max(1, Math.floor(Math.hypot(x1 - x0, z1 - z0) / 2));
-          for (let s = 0; s < steps; s++) lowPts.push([x0 + (x1 - x0) * s / steps, z0 + (z1 - z0) * s / steps]);
+      if (f.geometry.type === 'LineString') {
+        const pts = projectRing(f.geometry.coordinates);
+        const dense = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [x0, z0] = pts[i];
+          const [x1, z1] = pts[i + 1];
+          const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2));
+          for (let s = 0; s < steps; s++) dense.push([x0 + (x1 - x0) * s / steps, z0 + (z1 - z0) * s / steps]);
+        }
+        dense.push(pts[pts.length - 1]);
+        const m = rasterizePointsMask(dom.header, dense, 7); // >= half the widest road
+        for (let i = 0; i < lowMask.length; i++) lowMask[i] |= m[i];
+      } else {
+        for (const ringWgs of ringsOf(f)) {
+          const m = rasterizePolysMask(dom.header, [projectRing(ringWgs)]); // full area, not just edges
+          for (let i = 0; i < lowMask.length; i++) lowMask[i] |= m[i];
         }
       }
     }
-    const lowMask = rasterizePointsMask(dom.header, lowPts, 5);
     const flatMask = new Uint8Array(dom.header.ncols * dom.header.nrows);
     for (let i = 0; i < flatMask.length; i++) flatMask[i] = bridgeMask[i] || lowMask[i] ? 1 : 0;
     groundMesh = new THREE.Mesh(

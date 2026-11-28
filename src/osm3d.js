@@ -628,12 +628,15 @@ export function rasterizePointsMask(h, ptsLocal, r) {
   return mask;
 }
 
+export const GROUND_WIDE_R = 18; // wide min-filter radius in flatMask cells
+
 export function buildGroundMesh(dgmGrid, domfGrid, buildingMask, flatMask) {
   // Virtual placeholder ground: per-cell min(DGM, filtered DOM) with a minimum
   // filter, so under bridges it stays at the lowest-layer (DGM) level - not the
-  // deck - and DGM artifacts are removed. In flatMask cells (bridge footprint +
-  // layer-0 road features) the filter window is 11x11 so a DGM dune there cannot
-  // rise over the motorway; 3x3 elsewhere. Always the lowest surface
+  // deck. In flatMask cells (bridge footprint + layer-0 road features) the min
+  // runs over a 37x37 window restricted to flatMask cells (the road corridor),
+  // so a wide DGM dune under a road is flattened to the corridor floor and cannot
+  // poke through the road surface; 3x3 elsewhere. Always the lowest surface
   // (GROUND_OFFSET below every feature).
   const h = dgmGrid.header;
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
@@ -653,12 +656,15 @@ export function buildGroundMesh(dgmGrid, domfGrid, buildingMask, flatMask) {
   for (let row = 0; row < nr; row++) {
     for (let col = 0; col < nc; col++) {
       const i = row * nc + col;
-      const r = flatMask && flatMask[i] ? 5 : 1; // wide min filter under bridges / layer-0 roads
+      const wide = flatMask && flatMask[i];
+      const r = wide ? GROUND_WIDE_R : 1;
       let m = g[i];
       for (let dr = -r; dr <= r; dr++) {
         for (let dc = -r; dc <= r; dc++) {
           const rr = row + dr, cc = col + dc;
-          if (rr >= 0 && rr < nr && cc >= 0 && cc < nc && g[rr * nc + cc] < m) m = g[rr * nc + cc];
+          if (rr < 0 || rr >= nr || cc < 0 || cc >= nc) continue;
+          if (wide && !flatMask[rr * nc + cc]) continue; // corridor-only min
+          if (g[rr * nc + cc] < m) m = g[rr * nc + cc];
         }
       }
       gMin[i] = m;
