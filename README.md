@@ -81,6 +81,7 @@ hover readout lets you compare DGM/DOM per point.
 | `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 1967 features: 523 `area:highway` polygons, 2 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke”), 1442 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck |
 | `osm_friedenauer_bruecke.meta.json` | Extract metadata; bridge center in WGS84 and UTM33 (387056.77 E / 5814300.79 N) |
 | `osm_objects_friedenauer_bruecke.geojson` | 1359 OSM point/line objects that appear in the DOM: 411 `highway=street_lamp`, 947 `natural=tree`, 1 `natural=tree_row` — used to **mask DOM cells** (see below) |
+| `osm_buildings_friedenauer_bruecke.geojson` | 697 OSM building polygons (from the raw bbox XML, `tools/extract_buildings.py`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights |
 | `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
 | `raw/` | Unfiltered OSM bbox XML, filtered OSM XML, Atom feed snapshots (provenance) |
@@ -270,6 +271,22 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    cached separately (a deck edge is a real step, not a gap).
    Bridge polygons additionally get side walls extruded from the deck (DOM) down
    to local **DGM** → a real 3D bridge over the cutting.
+   **Virtual ground layer + extruded buildings** (checkbox *ground layer +
+   extruded buildings*, on by default; hidden when a terrain radio view is
+   active): a grass-green placeholder mesh over the whole window at per-cell
+   `min(DGM, filtered DOM)` with a 3×3 minimum filter, minus 0.15 m — so under
+   bridges it stays at the **lowest-layer (DGM) level**, not the deck, and
+   single-cell DGM artifacts are smoothed away. It is always the lowest surface
+   (OSM features sit ≥ 0.3 m above their assigned height), so it never occludes
+   features and never z-fights. OSM building footprints
+   (`data/osm_buildings_friedenauer_bruecke.geojson`, 697 ways from the raw bbox
+   XML via `tools/extract_buildings.py`) are **cut out** of the ground mesh (cell
+   centers inside a footprint are dropped) and rendered as **extruded prisms**:
+   roof at the median DOM over the footprint (inset 2 m, object mask applied) —
+   i.e. building heights come from the elevation data — walls down to the local
+   DGM. Validated against OSM `building:levels` (`levels×3 m` underestimates by
+   ~5 m median since it misses roofs/attics; the DOM height is the measured
+   value — see `test_building_heights_from_elevation_data`).
 4. **Meshing (three.js).** Polygons → `THREE.Shape` → triangulated top face with
    per-vertex z + wall quads for bridges. `highway=*` lines → thin ribbons along
    the line at the per-vertex sampled height. The DGM grid becomes a displaced

@@ -119,6 +119,21 @@ const maskedCells = domMask.reduce((a, b) => a + b, 0);
 if (maskedCells < 500) fail0.push(`DOM mask too small: ${maskedCells} cells (lamps/trees should mask many cells)`);
 if (!cnnOk) fail0.push('dom_cnn_height grid header/size mismatch');
 if (!tgtOk) fail0.push('dom_train_target grid header/size mismatch');
+// ground layer + extruded buildings
+const bld = JSON.parse(readFileSync(join(repo, 'data/osm_buildings_friedenauer_bruecke.geojson'), 'utf8'));
+if (!bld.features || bld.features.length < 500) fail0.push(`buildings geojson missing/small: ${bld.features && bld.features.length}`);
+const bldRings = bld.features.map((f) => osm3d.projectRing(osm3d.ringsOf(f)[0]));
+const bmask = osm3d.rasterizePolysMask(domH, bldRings);
+const bcells = bmask.reduce((a, b) => a + b, 0);
+if (bcells < 20000) fail0.push(`building cutout mask too small: ${bcells}`);
+const groundGeo = osm3d.buildGroundMesh(domGrid, domGrid, bmask);
+const fullTris = (domH.nrows - 1) * (domH.ncols - 1) * 2;
+const gTris = groundGeo.getIndex().count / 3;
+if (!(gTris < fullTris && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutout wrong: ${gTris}/${fullTris} tris`);
+const bg = osm3d.buildBuildingGeometry(bldRings[0], 60, 45);
+if (!bg[0] || !bg[1] || bg[0].getIndex().count === 0 || bg[1].getIndex().count === 0) fail0.push('building geometry empty');
+const gp = groundGeo.getAttribute('position');
+if (!(gp.getY(0) < domVals[0])) fail0.push('ground layer must sit below the DGM surface (no z-fighting)');
 if (!(cnnMin > 30 && cnnMax < 90)) fail0.push(`CNN elevation range implausible: ${cnnMin}..${cnnMax}`);
 const lamp = objs.features.find(f => {
   if (f.properties.highway !== 'street_lamp') return false;

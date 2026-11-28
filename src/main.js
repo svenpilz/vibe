@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadGrid, loadJson, loadU8, makeSampler, makeLut } from './grid.js';
 import {
-  ORIGIN, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
+  ORIGIN, projectRing, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
+  buildGroundMesh, buildBuildingGeometry, rasterizePolysMask, polygonCentroid, ringsOf,
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
@@ -34,7 +35,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-const state = { terrain: 'none', heightColors: true, showLines: true, showAreas: true };
+const state = { terrain: 'none', heightColors: true, showLines: true, showAreas: true, showGround: true };
 
 let grids = {};
 let samplers = {};
@@ -44,6 +45,7 @@ let bridgePolys = [];
 let deckMed = [];
 let assign = null;
 let terrainMesh = null;
+let groundMesh = null;
 let osmGroup = new THREE.Group();
 let maskFn = null;
 let renderFeatures = null;
@@ -156,6 +158,7 @@ function refreshTerrain() {
     terrainMesh.material.dispose();
     terrainMesh = null;
   }
+  if (groundMesh) groundMesh.visible = state.showGround && state.terrain === 'none';
   if (state.terrain === 'none') return;
   terrainMesh = buildTerrain(state.terrain);
   scene.add(terrainMesh);
@@ -247,16 +250,21 @@ function wireUi() {
     state.showAreas = ev.target.checked;
     rebuildOsm();
   });
+  document.getElementById('showGround').addEventListener('change', (ev) => {
+    state.showGround = ev.target.checked;
+    refreshTerrain();
+  });
 }
 
 (async () => {
   try {
     wireUi();
-    const [dgm, dom, osmData, objData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dom, osmData, objData, bldData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_friedenauer_bruecke'),
       loadGrid('data/dom_friedenauer_bruecke'),
       loadJson('data/osm_friedenauer_bruecke.geojson'),
       loadJson('data/osm_objects_friedenauer_bruecke.geojson'),
+      loadJson('data/osm_buildings_friedenauer_bruecke.geojson'),
       loadU8('data/dom_object_mask'),
       loadU8('data/dom_tophat_mask'),
       loadU8('data/protected_mask'),
@@ -313,6 +321,39 @@ function wireUi() {
     bridgePolys = buildBridgePolys(osm);
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
     assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn);
+    // virtual placeholder ground (grass) with building holes; under bridges it
+    // stays at the lowest-layer level (min(DGM, filtered DOM) + 3x3 min filter),
+    // always >= GROUND_OFFSET below every OSM feature -> no z-fighting
+    const inGrid = (ring) => {
+      const [cx, cz] = polygonCentroid(ring);
+      const e = cx + ORIGIN[0], n = ORIGIN[1] - cz;
+      return e >= dom.header.origin_x && e < dom.header.origin_x + dom.header.ncols * dom.header.cellsize
+        && n >= dom.header.origin_y && n < dom.header.origin_y + dom.header.nrows * dom.header.cellsize;
+    };
+    const bldFeats = bldData.features
+      .map((f) => [f, projectRing(ringsOf(f)[0])])
+      .filter(([, ring]) => inGrid(ring));
+    const bldRings = bldFeats.map(([, ring]) => ring);
+    const bmask = rasterizePolysMask(dom.header, bldRings);
+    groundMesh = new THREE.Mesh(
+      buildGroundMesh(grids.dgm, grids.domf, bmask),
+      new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+    );
+    groundMesh.renderOrder = 1;
+    scene.add(groundMesh);
+    // extruded OSM buildings, roof height from the DOM elevation data on the footprint
+    const bldMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    for (const [, ring] of bldFeats) {
+      const [cx, cz] = polygonCentroid(ring);
+      const roof = areaInsetDomMedian(samplers.dom, dom, ring, 2.0, maskFn)
+        ?? domWindowMedian(samplers.dom, cx + ORIGIN[0], ORIGIN[1] - cz, 2, maskFn);
+      const base = samplers.dgm(cx + ORIGIN[0], ORIGIN[1] - cz);
+      for (const g of buildBuildingGeometry(ring, roof, base)) {
+        const m = new THREE.Mesh(g, bldMat);
+        m.renderOrder = 4;
+        scene.add(m);
+      }
+    }
     refreshTerrain();
     rebuildOsm();
     renderer.setAnimationLoop(() => {

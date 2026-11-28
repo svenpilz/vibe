@@ -28,6 +28,72 @@ def load_grid(name):
     return header, struct.unpack(f'<{n}f', raw)
 
 
+class TestBuildingsData(unittest.TestCase):
+    """Building polygons for the ground-layer cutouts and extruded buildings;
+    roof heights come from the DOM elevation data on the footprint."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bld = load_json('osm_buildings_friedenauer_bruecke.geojson')
+        cls.dom_h, cls.dom = load_grid('dom_friedenauer_bruecke')
+        cls.dgm_h, cls.dgm = load_grid('dgm_friedenauer_bruecke')
+
+    def test_buildings_geojson(self):
+        self.assertEqual(self.bld['type'], 'FeatureCollection')
+        self.assertGreaterEqual(len(self.bld['features']), 600)
+        for f in self.bld['features'][:50]:
+            self.assertEqual(f['geometry']['type'], 'Polygon')
+            self.assertIn('building', f['properties'])
+
+    def test_building_heights_from_elevation_data(self):
+        import heightfield as hf
+        osm = hf.dedupe_areas(hf.load_osm())
+        mask = hf.combined_dom_mask((self.dom_h, self.dom), hf.load_objects(),
+                                     (self.dgm_h, self.dgm), osm)
+        h = self.dom_h
+        nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+        in_grid = []
+        for f in self.bld['features']:
+            poly = [wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates'][0]]
+            cx = sum(p[0] for p in poly) / len(poly)
+            cy = sum(p[1] for p in poly) / len(poly)
+            if h['origin_x'] <= cx < h['origin_x'] + nc * cs and h['origin_y'] <= cy < h['origin_y'] + nr * cs:
+                in_grid.append(poly)
+        self.assertGreater(len(in_grid), 200, 'need many buildings inside the raster window')
+        tall = 0
+        lv_ok = 0
+        lv_n = 0
+        for f in self.bld['features']:
+            poly = [wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates'][0]]
+            cx = sum(p[0] for p in poly) / len(poly)
+            cy = sum(p[1] for p in poly) / len(poly)
+            if not (h['origin_x'] <= cx < h['origin_x'] + nc * cs and h['origin_y'] <= cy < h['origin_y'] + nr * cs):
+                continue
+            roof = hf.area_inset_dom_median((self.dom_h, self.dom), poly, mask=mask)
+            base = hf.sample((self.dgm_h, self.dgm), cx, cy)
+            if roof is None:
+                continue
+            dh = roof - base
+            if dh >= 3.0:
+                tall += 1
+            lv = f['properties'].get('building:levels')
+            if lv is not None:
+                try:
+                    lv = float(lv)
+                except ValueError:
+                    continue
+                lv_n += 1
+                # OSM levels are a rough validation only (levels x 3 m misses
+                # roof/attic; DOM is the measured height): allow generous slack
+                if 0 <= dh - lv * 3.0 <= 8.0:
+                    lv_ok += 1
+        self.assertGreaterEqual(tall / len(in_grid), 0.8,
+                                'most buildings must get a real roof height (DOM-DGM >= 3 m) from the elevation data')
+        self.assertGreater(lv_n, 100, 'need many buildings with building:levels for validation')
+        self.assertGreaterEqual(lv_ok / lv_n, 0.8,
+                                'elevation-derived building heights must be plausible vs OSM building:levels (dh in [levels*3, levels*3+8])')
+
+
 class TestOsmData(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

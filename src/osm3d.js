@@ -47,7 +47,7 @@ export function projectRing(ringWgs84) {
   });
 }
 
-function ringsOf(feature) {
+export function ringsOf(feature) {
   const g = feature.geometry;
   if (g.type === 'Polygon') return [g.coordinates[0]];
   if (g.type === 'GeometryCollection') return g.geometries.filter((x) => x.type === 'Polygon').map((x) => x.coordinates[0]);
@@ -560,4 +560,135 @@ export function buildLineGeometry(feature, assign, opts) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(index);
   return [geo];
+}
+
+export const GROUND_OFFSET = 0.15; // ground layer sits this far below every feature -> no z-fighting
+
+export function rasterizePolysMask(h, polysLocal) {
+  // Uint8 grid, 1 where a cell center lies inside any polygon (building footprints)
+  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
+  const mask = new Uint8Array(nc * nr);
+  const ox = h.origin_x - ORIGIN[0];
+  const oz = ORIGIN[1] - h.origin_y;
+  for (const poly of polysLocal) {
+    let minx = Infinity, maxx = -Infinity, minz = Infinity, maxz = -Infinity;
+    for (const [x, z] of poly) {
+      if (x < minx) minx = x; if (x > maxx) maxx = x;
+      if (z < minz) minz = z; if (z > maxz) maxz = z;
+    }
+    const col0 = Math.max(0, Math.floor((minx - ox) / cs));
+    const col1 = Math.min(nc - 1, Math.ceil((maxx - ox) / cs));
+    const row0 = Math.max(0, Math.floor((oz - maxz) / cs - 0.5));
+    const row1 = Math.min(nr - 1, Math.ceil((oz - minz) / cs - 0.5) + 1);
+    for (let row = row0; row <= row1; row++) {
+      const z = oz - (row + 0.5) * cs;
+      for (let col = col0; col <= col1; col++) {
+        if (pointInPoly(ox + (col + 0.5) * cs, z, poly)) mask[row * nc + col] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
+export function buildGroundMesh(dgmGrid, domfGrid, buildingMask) {
+  // Virtual placeholder ground: per-cell min(DGM, filtered DOM) with a 3x3 minimum
+  // filter, so under bridges it stays at the lowest-layer (DGM) level - not the
+  // deck - and single-cell DGM artifacts are removed. Always the lowest surface.
+  const h = dgmGrid.header;
+  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
+  const ox = h.origin_x - ORIGIN[0];
+  const oz = ORIGIN[1] - h.origin_y;
+  const nodata = h.nodata;
+  const dvals = dgmGrid.values;
+  const fvals = domfGrid ? domfGrid.values : dvals;
+  const g = new Float32Array(nc * nr);
+  for (let i = 0; i < nc * nr; i++) {
+    const v = dvals[i];
+    const f = fvals[i];
+    let val = v === nodata ? f : (f === nodata ? v : Math.min(v, f));
+    g[i] = val === nodata ? 0 : val;
+  }
+  const gMin = new Float32Array(g);
+  for (let row = 0; row < nr; row++) {
+    for (let col = 0; col < nc; col++) {
+      const i = row * nc + col;
+      let m = g[i];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const rr = row + dr, cc = col + dc;
+          if (rr >= 0 && rr < nr && cc >= 0 && cc < nc && g[rr * nc + cc] < m) m = g[rr * nc + cc];
+        }
+      }
+      gMin[i] = m;
+    }
+  }
+  const positions = new Float32Array(nc * nr * 3);
+  const colors = new Float32Array(nc * nr * 3);
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (let row = 0; row < nr; row++) {
+    for (let col = 0; col < nc; col++) {
+      const i = row * nc + col;
+      positions[i * 3] = ox + (col + 0.5) * cs;
+      positions[i * 3 + 1] = gMin[i] - GROUND_OFFSET;
+      positions[i * 3 + 2] = oz - (row + 0.5) * cs;
+      const s = 0.85 + 0.3 * rnd();
+      colors[i * 3] = 0.23 * s;   // generic placeholder grass
+      colors[i * 3 + 1] = 0.40 * s;
+      colors[i * 3 + 2] = 0.17 * s;
+    }
+  }
+  const index = [];
+  for (let row = 0; row < nr - 1; row++) {
+    for (let col = 0; col < nc - 1; col++) {
+      if (buildingMask && buildingMask[row * nc + col]) continue; // building cutout
+      const a = row * nc + col;
+      index.push(a, a + 1, a + nc, a + 1, a + nc + 1, a + nc);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function buildBuildingGeometry(ringLocal, roofH, baseH) {
+  // extruded OSM building: flat roof at the DOM-derived height, walls down to the ground
+  let contour = ringLocal;
+  if (contour.length > 1 && contour[0][0] === contour[contour.length - 1][0]
+      && contour[0][1] === contour[contour.length - 1][1]) contour = contour.slice(0, -1);
+  const pts = contour.map(([x, z]) => new THREE.Vector2(x, z));
+  const tris = THREE.ShapeUtils.triangulateShape(pts, []);
+  const n = contour.length;
+  const topPos = new Float32Array(n * 3);
+  const topCol = new Float32Array(n * 3);
+  contour.forEach(([x, z], i) => {
+    topPos[i * 3] = x; topPos[i * 3 + 1] = roofH + 0.02; topPos[i * 3 + 2] = z;
+    topCol[i * 3] = 0.62; topCol[i * 3 + 1] = 0.60; topCol[i * 3 + 2] = 0.58;
+  });
+  const topGeo = new THREE.BufferGeometry();
+  topGeo.setAttribute('position', new THREE.BufferAttribute(topPos, 3));
+  topGeo.setAttribute('color', new THREE.BufferAttribute(topCol, 3));
+  topGeo.setIndex(tris.flat());
+  topGeo.computeVertexNormals();
+  const wallPos = [];
+  const wallCol = [];
+  const wallIdx = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const [xi, zi] = contour[i];
+    const [xj, zj] = contour[j];
+    wallPos.push(xi, roofH, zi, xj, roofH, zj, xj, baseH, zj, xi, baseH, zi);
+    for (let k = 0; k < 4; k++) wallCol.push(0.45, 0.43, 0.41);
+    const b = i * 4;
+    wallIdx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  const wallGeo = new THREE.BufferGeometry();
+  wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+  wallGeo.setAttribute('color', new THREE.Float32BufferAttribute(wallCol, 3));
+  wallGeo.setIndex(wallIdx);
+  wallGeo.computeVertexNormals();
+  return [topGeo, wallGeo];
 }
