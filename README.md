@@ -274,9 +274,12 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    **Virtual ground layer + extruded buildings** (checkbox *ground layer +
    extruded buildings*, on by default; hidden when a terrain radio view is
    active): a grass-green placeholder mesh over the whole window at per-cell
-   `min(DGM, filtered DOM)` with a 3×3 minimum filter, minus 0.15 m — so under
-   bridges it stays at the **lowest-layer (DGM) level**, not the deck, and
-   single-cell DGM artifacts are smoothed away. It is always the lowest surface
+   `min(DGM, filtered DOM)` with a minimum filter, minus 0.15 m — so under
+   bridges it stays at the **lowest-layer (DGM) level**, not the deck. The filter
+   window is 11×11 in the *flat mask* — the bridge footprint (+2 m) plus all
+   **layer-0 (default-layer) road lines/areas** rasterized as a 5 m buffer — so
+   a DGM dune under the bridge/motorway is flattened to the local floor and cannot
+   rise over the road; 3×3 elsewhere (single-cell artifacts only). It is always the lowest surface
    (OSM features sit ≥ 0.3 m above their assigned height), so it never occludes
    features and never z-fights. OSM building footprints
    (`data/osm_buildings_friedenauer_bruecke.geojson`, 697 ways from the raw bbox

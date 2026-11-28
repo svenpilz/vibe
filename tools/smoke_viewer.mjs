@@ -126,10 +126,25 @@ const bldRings = bld.features.map((f) => osm3d.projectRing(osm3d.ringsOf(f)[0]))
 const bmask = osm3d.rasterizePolysMask(domH, bldRings);
 const bcells = bmask.reduce((a, b) => a + b, 0);
 if (bcells < 20000) fail0.push(`building cutout mask too small: ${bcells}`);
-const groundGeo = osm3d.buildGroundMesh(domGrid, domGrid, bmask);
+const bridgeMask = osm3d.dilateMask(osm3d.rasterizePolysMask(domH, bridgePolys), domH.ncols, domH.nrows, 2);
+const lpMask = osm3d.rasterizePointsMask(domH, [osm3d.projectRing([[13.337387, 52.467178]])[0]], 5);
+if (lpMask.reduce((a, b) => a + b, 0) < 20) fail0.push('layer-0 road points mask too small');
+const groundGeo = osm3d.buildGroundMesh(domGrid, domGrid, bmask, bridgeMask);
 const fullTris = (domH.nrows - 1) * (domH.ncols - 1) * 2;
 const gTris = groundGeo.getIndex().count / 3;
 if (!(gTris < fullTris && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutout wrong: ${gTris}/${fullTris} tris`);
+// DGM dune artifact under the bridge must be flattened by the wide min filter:
+// synthetic check on a small grid
+const gh = { ncols: 20, nrows: 20, cellsize: 1, origin_x: 0, origin_y: 0, nodata: -9999 };
+const gvals = new Float32Array(400).fill(50);
+for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) gvals[(10 + dr) * 20 + (10 + dc)] = 58; // 3x3 dune
+const bmm = new Uint8Array(400); bmm[10 * 20 + 10] = 1; // bridge footprint at the dune
+const gg = osm3d.buildGroundMesh({ header: gh, values: gvals }, { header: gh, values: gvals }, null, bmm);
+const duneY = gg.getAttribute('position').getY(10 * 20 + 10);
+if (!(duneY <= 50 - 0.1)) fail0.push(`ground under bridge must flatten the DGM dune via the 11x11 min filter (got y=${duneY}, want <= 49.9)`);
+const gg2 = osm3d.buildGroundMesh({ header: gh, values: gvals }, { header: gh, values: gvals }, null, null);
+const duneY2 = gg2.getAttribute('position').getY(10 * 20 + 10);
+if (!(duneY2 > 57)) fail0.push(`outside bridges the 3x3 min filter must NOT flatten a 3x3 dune (got ${duneY2})`);
 const bg = osm3d.buildBuildingGeometry(bldRings[0], 60, 45);
 if (!bg[0] || !bg[1] || bg[0].getIndex().count === 0 || bg[1].getIndex().count === 0) fail0.push('building geometry empty');
 const gp = groundGeo.getAttribute('position');

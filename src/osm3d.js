@@ -590,10 +590,51 @@ export function rasterizePolysMask(h, polysLocal) {
   return mask;
 }
 
-export function buildGroundMesh(dgmGrid, domfGrid, buildingMask) {
-  // Virtual placeholder ground: per-cell min(DGM, filtered DOM) with a 3x3 minimum
+export function dilateMask(mask, nc, nr, r) {
+  const out = new Uint8Array(mask);
+  for (let row = 0; row < nr; row++) {
+    for (let col = 0; col < nc; col++) {
+      if (!mask[row * nc + col]) continue;
+      for (let dr = -r; dr <= r; dr++) {
+        for (let dc = -r; dc <= r; dc++) {
+          const rr = row + dr, cc = col + dc;
+          if (rr >= 0 && rr < nr && cc >= 0 && cc < nc) out[rr * nc + cc] = 1;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function rasterizePointsMask(h, ptsLocal, r) {
+  // Uint8 grid, 1 where a cell center lies within r of any point (road lines)
+  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
+  const mask = new Uint8Array(nc * nr);
+  const ox = h.origin_x - ORIGIN[0];
+  const oz = ORIGIN[1] - h.origin_y;
+  for (const [x, z] of ptsLocal) {
+    const col0 = Math.max(0, Math.floor((x - r - ox) / cs));
+    const col1 = Math.min(nc - 1, Math.ceil((x + r - ox) / cs));
+    const row0 = Math.max(0, Math.floor((oz - z - r) / cs - 0.5));
+    const row1 = Math.min(nr - 1, Math.ceil((oz - z + r) / cs - 0.5) + 1);
+    for (let row = row0; row <= row1; row++) {
+      const zz = oz - (row + 0.5) * cs;
+      for (let col = col0; col <= col1; col++) {
+        const xx = ox + (col + 0.5) * cs;
+        if ((xx - x) ** 2 + (zz - z) ** 2 <= r * r) mask[row * nc + col] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
+export function buildGroundMesh(dgmGrid, domfGrid, buildingMask, flatMask) {
+  // Virtual placeholder ground: per-cell min(DGM, filtered DOM) with a minimum
   // filter, so under bridges it stays at the lowest-layer (DGM) level - not the
-  // deck - and single-cell DGM artifacts are removed. Always the lowest surface.
+  // deck - and DGM artifacts are removed. In flatMask cells (bridge footprint +
+  // layer-0 road features) the filter window is 11x11 so a DGM dune there cannot
+  // rise over the motorway; 3x3 elsewhere. Always the lowest surface
+  // (GROUND_OFFSET below every feature).
   const h = dgmGrid.header;
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
   const ox = h.origin_x - ORIGIN[0];
@@ -612,9 +653,10 @@ export function buildGroundMesh(dgmGrid, domfGrid, buildingMask) {
   for (let row = 0; row < nr; row++) {
     for (let col = 0; col < nc; col++) {
       const i = row * nc + col;
+      const r = flatMask && flatMask[i] ? 5 : 1; // wide min filter under bridges / layer-0 roads
       let m = g[i];
-      for (let dr = -1; dr <= 1; dr++) {
-        for (let dc = -1; dc <= 1; dc++) {
+      for (let dr = -r; dr <= r; dr++) {
+        for (let dc = -r; dc <= r; dc++) {
           const rr = row + dr, cc = col + dc;
           if (rr >= 0 && rr < nr && cc >= 0 && cc < nc && g[rr * nc + cc] < m) m = g[rr * nc + cc];
         }

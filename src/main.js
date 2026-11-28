@@ -4,7 +4,8 @@ import { loadGrid, loadJson, loadU8, makeSampler, makeLut } from './grid.js';
 import {
   ORIGIN, projectRing, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
-  buildGroundMesh, buildBuildingGeometry, rasterizePolysMask, polygonCentroid, ringsOf,
+  buildGroundMesh, buildBuildingGeometry, rasterizePolysMask, rasterizePointsMask,
+  polygonCentroid, ringsOf, dilateMask,
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
@@ -335,8 +336,34 @@ function wireUi() {
       .filter(([, ring]) => inGrid(ring));
     const bldRings = bldFeats.map(([, ring]) => ring);
     const bmask = rasterizePolysMask(dom.header, bldRings);
+    // wide-min-filter mask: bridge footprint (+2 m) plus all layer-0 (default
+    // layer) road lines/areas - there a DGM dune must not rise over the road
+    const bridgeMask = dilateMask(rasterizePolysMask(dom.header, bridgePolys),
+                                  dom.header.ncols, dom.header.nrows, 2);
+    const lowPts = [];
+    for (const f of renderFeatures) {
+      const p = f.properties;
+      if (p.layer !== undefined && String(p.layer) !== '0') continue;
+      if (!p.highway && !p['area:highway']) continue;
+      const rings = f.geometry.type === 'LineString' ? [f.geometry.coordinates]
+        : ringsOf(f);
+      for (const ringWgs of rings) {
+        const pts = projectRing(ringWgs);
+        const closed = pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1];
+        const seq = closed ? pts.slice(0, -1) : pts;
+        for (let i = 0; i < seq.length; i++) {
+          const [x0, z0] = seq[i];
+          const [x1, z1] = seq[(i + 1) % seq.length];
+          const steps = Math.max(1, Math.floor(Math.hypot(x1 - x0, z1 - z0) / 2));
+          for (let s = 0; s < steps; s++) lowPts.push([x0 + (x1 - x0) * s / steps, z0 + (z1 - z0) * s / steps]);
+        }
+      }
+    }
+    const lowMask = rasterizePointsMask(dom.header, lowPts, 5);
+    const flatMask = new Uint8Array(dom.header.ncols * dom.header.nrows);
+    for (let i = 0; i < flatMask.length; i++) flatMask[i] = bridgeMask[i] || lowMask[i] ? 1 : 0;
     groundMesh = new THREE.Mesh(
-      buildGroundMesh(grids.dgm, grids.domf, bmask),
+      buildGroundMesh(grids.dgm, grids.domf, bmask, flatMask),
       new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     );
     groundMesh.renderOrder = 1;
