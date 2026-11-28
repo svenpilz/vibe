@@ -263,9 +263,9 @@ function wireUi() {
   try {
     wireUi();
     const [dgm, dgmH, dom, osmData, objData, bldData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
-      loadGrid('data/dgm_friedenauer_bruecke'),
-      loadGrid('data/dgm_harmonic_friedenauer_bruecke'),
-      loadGrid('data/dom_friedenauer_bruecke'),
+      loadGrid('data/dgm_osm_region'),
+      loadGrid('data/dgm_canyon_osm_region'),
+      loadGrid('data/dom_osm_region'),
       loadJson('data/osm_friedenauer_bruecke.geojson'),
       loadJson('data/osm_objects_friedenauer_bruecke.geojson'),
       loadJson('data/osm_buildings_friedenauer_bruecke.geojson'),
@@ -303,21 +303,32 @@ function wireUi() {
     grids.domth = { header: dom.header, values: domthValues };
     samplers.domth = makeSampler(grids.domth);
     luts.domth = luts.dom;
-    const domfValues = new Float32Array(dom.values.length);
-    for (let i = 0; i < dom.values.length; i++) {
-      // strict filtered DOM for elevations: DOM only on protected surfaces,
-      // DGM everywhere else (the DGM is the target on ground/residential roads)
-      domfValues[i] = maskAt(protectedMask.values, protectedMask.header,
-        dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize,
-        dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize)
-        ? dom.values[i] : dgm.values[i];
-    }
+    // region-wide filtered DOM: DGM/DOM now cover the whole OSM region
+    // (dgm_osm_region/dom_osm_region); inside the 600x600 detail window the
+    // learned/CNN grids (training target / CNN elevations) are stamped in,
+    // outside it the plain DGM - so elevations are correct over the whole region
+    const stamp = (src, base) => {
+      const out = new Float32Array(dom.values.length);
+      out.set(base);
+      const sh = src.header;
+      for (let row = 0; row < dom.header.nrows; row++) {
+        const n = dom.header.origin_y + (row + 0.5) * dom.header.cellsize;
+        const srow = Math.floor((n - sh.origin_y) / sh.cellsize - 0.5);
+        if (srow < 0 || srow >= sh.nrows) continue;
+        for (let col = 0; col < dom.header.ncols; col++) {
+          const e = dom.header.origin_x + (col + 0.5) * dom.header.cellsize;
+          const scol = Math.floor((e - sh.origin_x) / sh.cellsize - 0.5);
+          if (scol >= 0 && scol < sh.ncols) out[row * dom.header.ncols + col] = src.values[srow * sh.ncols + scol];
+        }
+      }
+      return { header: dom.header, values: out };
+    };
     // OSM default elevations use the CNN training target (DGM on ground,
-    // spike-cleaned DOM on protected surfaces) for now; the CNN output grid
-    // (DOM -> CNN -> filtered elevations) stays as the domf terrain view
-    grids.domfStrict = { header: dom.header, values: domfValues };
-    samplers.domf = makeSampler(trainTarget);
-    grids.domf = cnnHeight && cnnHeight.values ? cnnHeight : trainTarget;
+    // spike-cleaned DOM on protected surfaces) inside the detail window; the
+    // domf terrain view shows the CNN output grid, both extended region-wide
+    const domfRegion = stamp(trainTarget, dgm.values);
+    samplers.domf = makeSampler(domfRegion);
+    grids.domf = stamp(cnnHeight && cnnHeight.values ? cnnHeight : trainTarget, dgm.values);
     luts.domf = luts.dom;
     grids.domt = trainTarget;
     samplers.domt = makeSampler(grids.domt);
@@ -325,7 +336,7 @@ function wireUi() {
     bridgePolys = buildBridgePolys(osm);
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
     assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmH);
-    // virtual placeholder ground (grass) with building holes; base = harmonic
+    // virtual placeholder ground (grass) with building holes; base = canyon-filled
     // DGM (bridge hole Laplace-filled, so no DGM artifacts under the bridge) in
     // min() with the filtered DOM + 3x3 min filter, always >= GROUND_OFFSET
     // below every OSM feature -> no z-fighting

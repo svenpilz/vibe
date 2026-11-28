@@ -1,5 +1,5 @@
 {
-  "label": "ATKIS DGM1 (Digitales Gelaendemodell, 1 m) - harmonic fill under bridges",
+  "label": "ATKIS DGM1 (Digitales Gelaendemodell, 1 m) - canyon-centerline filled under bridges",
   "crs": "EPSG:25833 (ETRS89 / UTM zone 33N)",
   "origin_x": 386757,
   "origin_y": 5814001,
@@ -13,12 +13,12 @@
   ],
   "source_feed": "https://gdi.berlin.de/data/dgm1/atom/0.atom",
   "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2.0), (c) Geoportal Berlin",
-  "method": "Laplace BVP on bridge-occluded hole (cells inside man_made=bridge polygons), Dirichlet boundary from adjacent valid DGM cells, direct sparse solve (scipy)",
+  "method": "canyon-centerline fill: per 1 m bin along the bridge tangential axis, min of the 3x3-smoothed DGM over non-occluded cells (the cut centerline), linearly interpolated along t under the bridge",
   "hole_cells": 3161,
-  "boundary_cells": 330,
-  "max_laplace_residual_in_hole": 1.4210854715202004e-13,
-  "max_boundary_jump_m": 2.6342,
-  "hole_fill_vs_raw_dgm_min_m": -0.554,
-  "hole_fill_vs_raw_dgm_max_m": 2.39,
-  "hole_fill_vs_raw_dgm_mean_abs_m": 0.806
+  "max_adjacent_jump_inside_hole_m": 0.6773,
+  "p99_adjacent_jump_inside_hole_m": 0.5683,
+  "max_boundary_jump_m": 13.8903,
+  "hole_fill_vs_raw_dgm_min_m": -13.403,
+  "hole_fill_vs_raw_dgm_max_m": -1.389,
+  "hole_fill_vs_raw_dgm_mean_abs_m": 5.059
 }

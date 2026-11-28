@@ -130,10 +130,10 @@ const groundGeo = osm3d.buildGroundMesh(domGrid, domGrid, bmask);
 const fullTris = (domH.nrows - 1) * (domH.ncols - 1) * 2;
 const gTris = groundGeo.getIndex().count / 3;
 if (!(gTris < fullTris && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutout wrong: ${gTris}/${fullTris} tris`);
-// harmonic DGM: bridge hole Laplace-filled (no nodata inside bridge footprint)
-const harmH = JSON.parse(readFileSync(join(repo, 'data/dgm_harmonic_friedenauer_bruecke.json'), 'utf8'));
-const harmVals = new Float32Array(readFileSync(join(repo, 'data/dgm_harmonic_friedenauer_bruecke.bin')).buffer);
-if (harmH.ncols !== domH.ncols || harmVals.length !== domH.ncols * domH.nrows) fail0.push('dgm_harmonic grid header/size mismatch');
+// canyon-filled DGM: bridge hole filled along the cut centerline (no nodata inside bridge footprint)
+const harmH = JSON.parse(readFileSync(join(repo, 'data/dgm_canyon_friedenauer_bruecke.json'), 'utf8'));
+const harmVals = new Float32Array(readFileSync(join(repo, 'data/dgm_canyon_friedenauer_bruecke.bin')).buffer);
+if (harmH.ncols !== domH.ncols || harmVals.length !== domH.ncols * domH.nrows) fail0.push('dgm_canyon grid header/size mismatch');
 let holeBad = 0;
 for (const poly of bridgePolys) {
   for (let row = 0; row < domH.nrows; row++) {
@@ -145,7 +145,7 @@ for (const poly of bridgePolys) {
     }
   }
 }
-if (holeBad > 0) fail0.push(`harmonic DGM has ${holeBad} nodata cells inside the bridge footprint (hole not filled)`);
+if (holeBad > 0) fail0.push(`canyon-filled DGM has ${holeBad} nodata cells inside the bridge footprint (hole not filled)`);
 const bg = osm3d.buildBuildingGeometry(bldRings[0], 60, 45);
 if (!bg[0] || !bg[1] || bg[0].getIndex().count === 0 || bg[1].getIndex().count === 0) fail0.push('building geometry empty');
 const gp = groundGeo.getAttribute('position');

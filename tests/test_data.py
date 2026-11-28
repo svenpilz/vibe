@@ -94,20 +94,21 @@ class TestBuildingsData(unittest.TestCase):
                                 'elevation-derived building heights must be plausible vs OSM building:levels (dh in [levels*3, levels*3+8])')
 
 
-class TestHarmonicGround(unittest.TestCase):
-    """DGM with the bridge-occluded hole harmonically filled (Laplace BVP):
-    tools/harmonize_ground.py -> data/dgm_harmonic_friedenauer_bruecke.*"""
+class TestCanyonGround(unittest.TestCase):
+    """DGM with the bridge-occluded hole filled along the cut/canyon centerline:
+    tools/harmonize_ground.py -> data/dgm_canyon_friedenauer_bruecke.*"""
 
     @classmethod
     def setUpClass(cls):
-        cls.h, cls.u = load_grid('dgm_harmonic_friedenauer_bruecke')
+        cls.h, cls.u = load_grid('dgm_canyon_friedenauer_bruecke')
         cls.raw_h, cls.raw = load_grid('dgm_friedenauer_bruecke')
 
     def test_header_matches_dgm(self):
         for k in ('ncols', 'nrows', 'cellsize', 'origin_x', 'origin_y', 'nodata', 'crs'):
-            self.assertEqual(self.h[k], self.raw_h[k], f'harmonic grid header mismatch on {k}')
-        self.assertLess(self.h['max_laplace_residual_in_hole'], 1e-6,
-                        'Laplace residual inside the filled hole must be ~0')
+            self.assertEqual(self.h[k], self.raw_h[k], f'canyon grid header mismatch on {k}')
+        self.assertGreater(self.h['hole_cells'], 1000)
+        self.assertLess(self.h['p99_adjacent_jump_inside_hole_m'], 0.75,
+                        'canyon-centerline fill must be smooth inside the hole (no dunes)')
 
     def test_hole_filled_and_smooth(self):
         import heightfield as hf
@@ -141,7 +142,7 @@ class TestHarmonicGround(unittest.TestCase):
         self.assertLess(p99, 0.75, 'filled ground must be smooth (no dunes) under the bridge')
         self.assertLess(jumps[-1], 2.0, 'no large jump even next to the rough boundary')
 
-    def test_under_bridge_uses_harmonic(self):
+    def test_under_bridge_uses_canyon(self):
         import heightfield as hf
         h, u = self.h, self.u
         raw_h, raw = self.raw_h, self.raw
@@ -150,10 +151,10 @@ class TestHarmonicGround(unittest.TestCase):
         deck_med = hf.deck_medians(hf.load_grid('dom_friedenauer_bruecke'), bridges)
         be, bn = hf.BRIDGE_E, hf.BRIDGE_N
         a = hf.assign_height((raw_h, raw), hf.load_grid('dom_friedenauer_bruecke'), be, bn, {},
-                             bridges, deck_med, dgm_harmonic_grid=(h, u))
+                             bridges, deck_med, dgm_canyon_grid=(h, u))
         self.assertFalse(a['on_bridge'])
         self.assertAlmostEqual(a['height'], hf.sample((h, u), be, bn), places=3,
-                               msg='under the bridge the harmonic-filled DGM is authoritative')
+                               msg='under the bridge the canyon-filled DGM is authoritative')
 
 
 class TestRegionGrids(unittest.TestCase):
@@ -194,6 +195,17 @@ class TestRegionGrids(unittest.TestCase):
             self.assertLessEqual(h['origin_y'], bh['origin_y'])
             self.assertGreaterEqual(h['origin_x'] + h['ncols'], bh['origin_x'] + bh['ncols'])
             self.assertGreaterEqual(h['origin_y'] + h['nrows'], bh['origin_y'] + bh['nrows'])
+
+    def test_viewer_uses_region_grids(self):
+        with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:
+            main_js = f.read()
+        for name in ('dgm_osm_region', 'dom_osm_region', 'dgm_canyon_osm_region'):
+            self.assertIn(f'data/{name}', main_js, f'viewer must load the region grid {name}')
+        hh, hv = load_grid('dgm_canyon_osm_region')
+        self.assertEqual((hh['ncols'], hh['nrows']), (self.dgm_h['ncols'], self.dgm_h['nrows']))
+        self.assertGreater(hh['hole_cells'], 1000)
+        self.assertLess(hh['p99_adjacent_jump_inside_hole_m'], 0.75,
+                        'region canyon fill must be smooth inside the hole')
 
 
 class TestOsmData(unittest.TestCase):

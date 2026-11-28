@@ -57,7 +57,7 @@ def draw_line(rgb, w, h, x0, y0, x1, y1, color, thick=1):
 
 def main():
     dgm = hf.load_grid('dgm_friedenauer_bruecke')
-    dgm_h = hf.load_grid('dgm_harmonic_friedenauer_bruecke')
+    dgm_h = hf.load_grid('dgm_canyon_friedenauer_bruecke')
     dom = hf.load_grid('dom_friedenauer_bruecke')
     osm = hf.dedupe_areas(hf.load_osm())
     objects = hf.load_objects()
@@ -93,7 +93,7 @@ def main():
             a = hf.assign_height(dgm, dom, e, n, props, bridges, deck_med,
                                  poly=poly if kind == 'area' else None, kind=kind, area_dom_med=amed,
                                  dom_mask=dom_mask, line_ramp=ramp, domf_grid=domf, area_ramp=aramp,
-                                 cache=vcache, dgm_harmonic_grid=dgm_h)
+                                 cache=vcache, dgm_canyon_grid=dgm_h)
             if a['on_bridge']:
                 on_struct += 1
                 # reference DOM for the visibility check: object-masked cells AND
