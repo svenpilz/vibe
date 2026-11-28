@@ -54,11 +54,12 @@ const learnedCells = learnedMask.reduce((a, b) => a + b, 0);
 const tophatCells = tophatMask.reduce((a, b) => a + b, 0);
 const bridgePolys = osm3d.buildBridgePolys(osm);
 const deckMed = osm3d.deckMedians(domS, domGrid, bridgePolys, maskFn);
-const domfVals = new Float32Array(domVals.length);
-for (let i = 0; i < domVals.length; i++) {
-  domfVals[i] = protMask[i] ? domVals[i] : dgmVals[i];
-}
-const domfS = makeSampler(domH, domfVals);
+// OSM elevation source = CNN training target grid (DGM + spike-cleaned DOM on
+// protected), mirroring src/main.js
+const tgtH = JSON.parse(readFileSync(join(repo, 'data/dom_train_target.json'), 'utf8'));
+const tgtVals = new Float32Array(readFileSync(join(repo, 'data/dom_train_target.bin')).buffer);
+const tgtOk = tgtH.ncols === domH.ncols && tgtH.nrows === domH.nrows && tgtVals.length === tgtH.ncols * tgtH.nrows;
+const domfS = makeSampler(tgtH, tgtVals);
 const cnnH = JSON.parse(readFileSync(join(repo, 'data/dom_cnn_height.json'), 'utf8'));
 const cnnVals = new Float32Array(readFileSync(join(repo, 'data/dom_cnn_height.bin')).buffer);
 const cnnOk = cnnH.ncols === domH.ncols && cnnH.nrows === domH.nrows
@@ -105,6 +106,7 @@ if (!(eastPt[0] > 400)) fail0.push(`east must map to +x, got ${JSON.stringify(ea
 const maskedCells = domMask.reduce((a, b) => a + b, 0);
 if (maskedCells < 500) fail0.push(`DOM mask too small: ${maskedCells} cells (lamps/trees should mask many cells)`);
 if (!cnnOk) fail0.push('dom_cnn_height grid header/size mismatch');
+if (!tgtOk) fail0.push('dom_train_target grid header/size mismatch');
 if (!(cnnMin > 30 && cnnMax < 90)) fail0.push(`CNN elevation range implausible: ${cnnMin}..${cnnMax}`);
 const lamp = objs.features.find(f => {
   if (f.properties.highway !== 'street_lamp') return false;

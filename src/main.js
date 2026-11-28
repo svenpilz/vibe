@@ -300,11 +300,12 @@ function wireUi() {
         dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize)
         ? dom.values[i] : dgm.values[i];
     }
-    // strict rule-based filtered DOM feeds OSM default elevations; the CNN
-    // elevation grid (DOM -> CNN -> filtered elevations) is the terrain view
+    // OSM default elevations use the CNN training target (DGM on ground,
+    // spike-cleaned DOM on protected surfaces) for now; the CNN output grid
+    // (DOM -> CNN -> filtered elevations) stays as the domf terrain view
     grids.domfStrict = { header: dom.header, values: domfValues };
-    samplers.domf = makeSampler(grids.domfStrict);
-    grids.domf = cnnHeight && cnnHeight.values ? cnnHeight : grids.domfStrict;
+    samplers.domf = makeSampler(trainTarget);
+    grids.domf = cnnHeight && cnnHeight.values ? cnnHeight : trainTarget;
     luts.domf = luts.dom;
     grids.domt = trainTarget;
     samplers.domt = makeSampler(grids.domt);
