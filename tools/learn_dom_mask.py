@@ -114,26 +114,32 @@ def mark_polys(mask, h, polys):
 
 
 class TinyCNN:
-    """Small CNN on (N,win,win,C) patches. Shallow (default): conv3x3(nf1)+relu ->
-    maxpool2 -> conv3x3(nf2)+relu -> dense(nd)+relu -> dense(1). Deep (nf3>0, nd2>0,
-    win=11): conv3x3(nf1)+relu -> conv3x3(nf2)+relu -> maxpool2 -> conv3x3(nf3)+relu
-    -> dense(nd)+relu -> dense(nd2)+relu -> dense(1). Adam; BCE (class) or MSE
-    (regress). Numpy only."""
+    """Small CNN on (N,win,win,C) patches. Shallow (default): convK(nf1)+relu ->
+    maxpool2 -> conv3x3(nf2)+relu -> dense(nd)+relu -> dense(1). Deep (nf3>0,
+    nd2>0): convK(nf1)+relu -> conv3x3(nf2)+relu -> maxpool2 -> conv3x3(nf3)+relu
+    -> dense(nd)+relu -> dense(nd2)+relu -> dense(1). K = k1 (default 3; larger
+    first kernel sees larger features, needs win >= k1+7 deep / k1+5 shallow).
+    Adam; BCE (class) or MSE (regress). Numpy only."""
 
-    def __init__(self, cin, seed=42, regress=False, nf1=8, nf2=8, nd=16, win=9, nf3=0, nd2=0):
+    def __init__(self, cin, seed=42, regress=False, nf1=8, nf2=8, nd=16, win=9, nf3=0, nd2=0, k1=3):
         self.regress = regress
         self.deep = nf3 > 0 and nd2 > 0
         self.nf1, self.nf2, self.nd = nf1, nf2, nd
+        self.k1 = k1
         rng = np.random.default_rng(seed)
         sc = lambda fan_in: (3.0 / fan_in) ** 0.5
         self.p = {
-            'W1': rng.standard_normal((3, 3, cin, nf1)) * sc(9 * cin), 'b1': np.zeros(nf1),
+            'W1': rng.standard_normal((k1, k1, cin, nf1)) * sc(k1 * k1 * cin), 'b1': np.zeros(nf1),
             'W2': rng.standard_normal((3, 3, nf1, nf2)) * sc(9 * nf1), 'b2': np.zeros(nf2),
         }
         if self.deep:
             self.p['W3'] = rng.standard_normal((3, 3, nf2, nf3)) * sc(9 * nf2)
             self.p['b3'] = np.zeros(nf3)
-            fsize = nf3  # 11x11 -> conv 9 -> conv 7 -> pool 3 -> conv 1 => 1x1*nf3
+            s = win - k1 + 1      # after conv1
+            s = s - 2             # conv2
+            s = s // 2            # maxpool2
+            s = s - 2             # conv3
+            fsize = s * s * nf3   # e.g. win=11,k1=3 -> 9->7->3->1 => 1x1*nf3
             self.p['W4'] = rng.standard_normal((fsize, nd)) * (fsize ** -0.5)
             self.p['b4'] = np.zeros(nd)
             self.p['W5'] = rng.standard_normal((nd, nd2)) * (nd ** -0.5)
@@ -141,7 +147,8 @@ class TinyCNN:
             self.p['W6'] = rng.standard_normal((nd2, 1)) * (nd2 ** -0.5)
             self.p['b6'] = np.zeros(1)
         else:
-            fsize = (((win - 2) // 2) - 2) ** 2 * nf2
+            s = ((win - k1 + 1) // 2) - 2  # conv1 -> pool -> conv2
+            fsize = s * s * nf2
             self.p['W3'] = rng.standard_normal((fsize, nd)) * (fsize ** -0.5)
             self.p['b3'] = np.zeros(nd)
             self.p['W4'] = rng.standard_normal((nd, 1)) * (nd ** -0.5)
@@ -152,20 +159,22 @@ class TinyCNN:
 
     @staticmethod
     def _conv_fwd(x, W, b):
-        cols = np.lib.stride_tricks.sliding_window_view(x, (3, 3), axis=(1, 2))  # (N,oh,ow,Cin,3,3)
+        k = W.shape[0]
+        cols = np.lib.stride_tricks.sliding_window_view(x, (k, k), axis=(1, 2))  # (N,oh,ow,Cin,k,k)
         return np.einsum('nhwcij,ijck->nhwk', cols, W) + b, cols
 
     @staticmethod
     def _conv_bwd(dout, cols, Wt, xshape):
+        k = Wt.shape[0]
         dW = np.einsum('nhwcij,nhwk->ijck', cols, dout)
         db = dout.sum(axis=(0, 1, 2))
         N, H, Wd, Cin = xshape
-        dx = np.zeros((N, H + 2, Wd + 2, Cin))
-        for i in range(3):
-            for j in range(3):
+        dx = np.zeros((N, H + k - 1, Wd + k - 1, Cin))
+        for i in range(k):
+            for j in range(k):
                 dx[:, i:i + dout.shape[1], j:j + dout.shape[2], :] += \
                     np.einsum('nhwk,ck->nhwc', dout, Wt[i, j])
-        return dx[:, 1:-1, 1:-1, :], dW, db
+        return dx[:, (k - 1) // 2:dx.shape[1] - (k - 1) // 2, (k - 1) // 2:dx.shape[2] - (k - 1) // 2, :], dW, db
 
     @staticmethod
     def _pool_fwd(x):

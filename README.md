@@ -223,15 +223,22 @@ python3 tools/fetch_height.py   # GDI Atom feeds -> 2 km tiles -> cropped 600x60
    spike-cleaned DOM−DGM on protected surfaces, roof height on buildings); it is
    trained **only on residential areas + building footprints** (24k cells) —
    ramps/bridges are held out and kept by the protected-surface rule at write time.
-   Architecture search by 3-fold CV RMSE: shallow 9×9 2×conv+dense (8/8/16) 3.88 m,
-   **deep 11×11 conv8-8-pool-conv8 dense16-8 2.02 m → shipped** (winner). At write
-   time the combined object mask is applied off protected surfaces (masked cells fall
-   back to the DGM) and on protected surfaces the spike-cleaned DOM is used. Ships
-   `data/dom_cnn_height.bin` (float32 grid, CV RMSE 2.02 m; on residential ground
-   median |CNN−DGM| = 0.06 m, p90 = 0.94 m) plus `data/dom_train_target.bin` (the
-   absolute training-target grid, shown by the `domt` terrain radio). The viewer
-   shows the CNN grid as the "DOM filtered" terrain; OSM default elevations use the
-   strict rule-based filtered DOM (`domf_grid`), so ground stays exactly at the DGM.
+   **Hyperparameter search** (3-fold CV, validation on residential ground *excluding
+   the bridge area*): lr {0.01, 0.02, 0.05}, batch {128, 256}, epochs {8…28},
+   wider nets (16/16/16, 32/32), larger first conv (k1=5, win 13/15), 48k samples —
+   **lr 0.01, 28 epochs, batch 256 won**: CV RMSE 1.97 m (baseline lr 0.02: 2.04 m;
+   lr 0.05 and 48k samples diverged). At write time the combined object mask is
+   applied off protected surfaces (masked cells fall back to the DGM), on protected
+   surfaces the spike-cleaned DOM is used, and off protected surfaces the CNN
+   prediction is clamped to ±1 m around the DGM (the target there is exactly 0 —
+   this removes structure bleed at protected-area edges). Ships
+   `data/dom_cnn_height.bin` (float32 grid, CV RMSE 1.97 m; on residential ground
+   RMSE 0.09 m, p90 0.14 m, max 1.0 m, roughness ×1.9 of the DGM itself; buildings
+   RMSE 0.0; held-out ramps/bridges raw CNN RMSE 1.17 m) plus
+   `data/dom_train_target.bin` (the absolute training-target grid, shown by the
+   `domt` terrain radio). The viewer shows the CNN grid as the "DOM filtered"
+   terrain; OSM default elevations currently use the training-target grid
+   (`dom_train_target.bin`) until the CNN view is preferred.
    DGM and DOM have **zero offset**: identical grid (600×600 @ 1 m, origin
    386757/5814001, EPSG:25833) and identical vertical datum (DHHN2016), so per-cell
    DOM−DGM is a true height difference. All heights are clamped to

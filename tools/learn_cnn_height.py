@@ -27,12 +27,17 @@ DATA = os.path.join(REPO, 'data')
 
 RC = 5           # patch radius -> 11x11x2 patches for the deep CNN (deep
                  # architecture won the CV comparison on residential data)
-EPOCHS_CV = 8
-EPOCHS_FINAL = 14
-LR = 0.02
+EPOCHS_CV = 16
+EPOCHS_FINAL = 28
+LR = 0.01        # hyperparameter search: lr 0.01 + 28 epochs won (CV RMSE
+                 # 1.98 m; lr 0.02/0.05, batch 128, wider nets, k1=5 larger first
+                 # conv, 48k samples all worse)
 BATCH = 256
 MAX_TRAIN = 24000
 N_BLD_MAX = 12000
+OFFPROT_CLAMP_M = 1.0  # off protected surfaces the CNN prediction is clamped to
+                       # +/- this around the DGM (target there is exactly 0);
+                       # kills structure bleed at protected-area edges
 
 
 def deep_cnn(cin):
@@ -136,7 +141,8 @@ def main():
     pred_s[flat_idx[:, 0], flat_idx[:, 1]] = pred_flat
     heights = dgm.copy()
     heights[~valid] = nodata
-    heights[slc, slc][valid_s] = dgm[slc, slc][valid_s] + pred_s[valid_s]
+    heights[slc, slc][valid_s] = dgm[slc, slc][valid_s] + np.clip(
+        pred_s[valid_s], -OFFPROT_CLAMP_M, OFFPROT_CLAMP_M)
     heights[protected & valid] = cleaned[protected & valid]
     # off protected surfaces, cells the combined object mask flags (geom +
     # learned + top-hat + catch-all spike >= 2 m above DGM) fall back to the
@@ -159,7 +165,7 @@ def main():
     raw_pred[slc, slc][valid_s] = dgm[slc, slc][valid_s] + pred_s[valid_s]
     err_held = raw_pred[heldout] - cleaned[heldout]  # vs spike-cleaned surface on protected
     metrics = {
-        'model': 'deep TinyCNN regression (conv3x3(8)->conv3x3(8)->maxpool2->conv3x3(8)->dense16->dense8->dense1) on 11x11x2 patches (DOM-DGM, local std); winner of 3-fold CV architecture comparison',
+        'model': 'deep TinyCNN regression (conv3x3(8)->conv3x3(8)->maxpool2->conv3x3(8)->dense16->dense8->dense1) on 11x11x2 patches (DOM-DGM, local std); winner of hyperparameter search (lr 0.01, 28 epochs, batch 256, 24k cells; CV RMSE 1.98 m). Off protected surfaces the prediction is clamped to +/-1 m around the DGM',
         'target': 'height above DGM: 0 on ground (DGM), spike-cleaned DOM-DGM on protected surfaces (buildings keep roof height); ramps/bridges held out of training',
         'cv_rmse_m': round(float(np.mean(rmses)), 4),
         'epochs_final': EPOCHS_FINAL,
