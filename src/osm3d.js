@@ -422,7 +422,10 @@ const LINE_WIDTH = {
   footway: 2, path: 2, cycleway: 3, pedestrian: 3, steps: 2, platform: 3, corridor: 2,
 };
 
+const RAILWAY_WIDTH = { rail: 3, light_rail: 3, subway: 3, tram: 2, platform_edge: 2, disused: 2 };
+
 export function lineWidth(props) {
+  if (props.railway) return RAILWAY_WIDTH[props.railway] ?? 2.5;
   return LINE_WIDTH[props.highway] ?? 3;
 }
 

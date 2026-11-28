@@ -387,12 +387,12 @@ class TestSampler(unittest.TestCase):
         deduped = hf.dedupe_areas(self.osm)
         areas = [f for f in deduped['features']
                  if 'area:highway' in f['properties'] or f['properties'].get('man_made') == 'bridge']
-        self.assertEqual(len(areas), 508, '525 areas minus 17 coincident duplicates')
+        self.assertEqual(len(areas), 401, '414 areas minus 13 coincident duplicates')
         ids = {f['properties'].get('osm_id') for f in areas}
-        self.assertNotIn(1115383773, ids, 'known duplicate residential area must be dropped')
-        self.assertIn(1114964723, ids)
+        self.assertNotIn(1116377512, ids, 'known duplicate area must be dropped')
+        self.assertIn(1114964719, ids)
         self.assertIn(396510718, ids, 'bridge polygon must never be deduped')
-        self.assertIn(341989080, ids)
+        self.assertIn(1225735844, ids)
         rings = [set(map(tuple, hf.geojson_rings(f)[0])) for f in areas]
         for i in range(len(rings)):
             for j in range(i + 1, len(rings)):
@@ -768,7 +768,7 @@ class TestSampler(unittest.TestCase):
             self.assertGreaterEqual(lifts[len(lifts) // 2], 1.0,
                                     f'way/{wid}: ramp area polygon must be elevated above the DGM like its centerline')
 
-        f, poly = area_feature(1116382305)
+        f, poly = area_feature(1114964719)
         props = f['properties']
         self.assertEqual(props.get('area:highway'), 'residential')
         self.assertFalse(hf.area_is_ramp(poly, props, self.dgm, self.dom, self.bridges, dom_mask=mask),

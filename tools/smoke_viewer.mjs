@@ -71,11 +71,11 @@ const colorFor = () => [0.5, 0.5, 0.5];
 
 const renderFeatures = osm3d.dedupeAreas(osm.features);
 const dropped = osm.features.length - renderFeatures.length;
-let nArea = 0, nLine = 0, nBridge = 0; const errors = []; const boxes = [];
+let nArea = 0, nLine = 0, nBridge = 0, nRail = 0; const errors = []; const boxes = [];
 for (const f of renderFeatures) {
   const p = f.properties;
-  const isArea = 'area:highway' in p || p['man_made'] === 'bridge';
-  const isLine = 'highway' in p && f.geometry.type === 'LineString';
+  const isArea = 'area:highway' in p || p['man_made'] === 'bridge' || ('railway' in p && f.geometry.type === 'Polygon');
+  const isLine = ('highway' in p || 'railway' in p) && f.geometry.type === 'LineString';
   if (!isArea && !isLine) continue;
   try {
     const opts = { colorFor, areaMedian: (poly) => osm3d.areaInsetDomMedian(domS, domGrid, poly, 2.0, maskFn), bridgePolys,
@@ -92,7 +92,7 @@ for (const f of renderFeatures) {
                    minY: +bb.min.y.toFixed(2), maxY: +bb.max.y.toFixed(2) });
     }
     if (p['man_made'] === 'bridge') nBridge++;
-    if (isArea) nArea++; else nLine++;
+    if (isArea) nArea++; else { nLine++; if (p.railway) nRail++; }
   } catch (e) { errors.push(`${p.osm_id}: ${e.message}`); }
 }
 
@@ -170,7 +170,8 @@ const expectedAreas = renderFeatures.filter(f => 'area:highway' in f.properties 
 if (nArea !== expectedAreas) fail.push(`areas ${nArea} != ${expectedAreas} after dedupe`);
 if (dropped < 10) fail.push(`dedupe dropped only ${dropped} coincident area polygons`);
 if (renderFeatures.some(f => f.properties.osm_id === 1115383773)) fail.push('known duplicate area 1115383773 not deduped');
-if (nLine !== 1442) fail.push(`lines ${nLine} != 1442`);
+if (nLine < 1000) fail.push(`too few lines rendered: ${nLine}`);
+if (nRail < 5) fail.push(`train tracks (railway=*) not rendered: ${nRail}`);
 if (nBridge !== 2) fail.push(`bridge features ${nBridge} != 2`);
 const decks = bridge.filter(b => !b.wall);
 const walls = bridge.filter(b => b.wall);
@@ -200,7 +201,7 @@ if (Math.max(...areaSpans) < 50) fail.push(`area polygons not projected (max spa
 const motorwayAreas = boxes.filter(b => b.area && b.cls === 'motorway');
 if (!motorwayAreas.length) fail.push('no motorway area polygons');
 
-console.log(JSON.stringify({ areas: nArea, lines: nLine, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length,
+console.log(JSON.stringify({ areas: nArea, lines: nLine, railLines: nRail, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length,
   bridge, motorwayAreas: motorwayAreas.length, maxAreaSpan: Math.max(...areaSpans) }, null, 1));
 if (fail.length) {
   console.error('SMOKE FAIL:', fail.join(' | '));

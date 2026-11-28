@@ -4,8 +4,8 @@ import { loadGrid, loadJson, loadU8, makeSampler, makeLut } from './grid.js';
 import {
   ORIGIN, projectRing, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
-  buildGroundMesh, buildBuildingGeometry, rasterizePolysMask, rasterizePointsMask,
-  polygonCentroid, ringsOf, dilateMask,
+  buildGroundMesh, buildBuildingGeometry, rasterizePolysMask,
+  polygonCentroid, ringsOf,
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
@@ -63,6 +63,7 @@ const CLASS_COLORS = {
   residential: [0.55, 0.55, 0.6],
   footway: [0.7, 0.65, 0.5],
   cycleway: [0.4, 0.6, 0.7],
+  railway: [0.32, 0.24, 0.18],   // train tracks: dark brownish ballast
   default: [0.6, 0.6, 0.65],
 };
 
@@ -95,6 +96,7 @@ const asphaltTexture = makeAsphaltTexture();
 
 function classColor(props) {
   if (props['man_made'] === 'bridge') return CLASS_COLORS.bridge;
+  if (props.railway) return CLASS_COLORS.railway;
   return CLASS_COLORS[props.highway] ?? CLASS_COLORS.default;
 }
 
@@ -175,8 +177,8 @@ function rebuildOsm() {
   let nErrors = 0;
   for (const f of renderFeatures) {
     const p = f.properties;
-    const isArea = 'area:highway' in p || p['man_made'] === 'bridge';
-    const isLine = 'highway' in p && f.geometry.type === 'LineString';
+    const isArea = 'area:highway' in p || p['man_made'] === 'bridge' || ('railway' in p && f.geometry.type === 'Polygon');
+    const isLine = ('highway' in p || 'railway' in p) && f.geometry.type === 'LineString';
     if (isArea && !state.showAreas) continue;
     if (isLine && !state.showLines) continue;
     if (!isArea && !isLine) continue;

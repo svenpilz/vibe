@@ -78,9 +78,9 @@ hover readout lets you compare DGM/DOM per point.
 
 | File | Content |
 | --- | --- |
-| `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 1967 features: 523 `area:highway` polygons, 2 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke”), 1442 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck |
+| `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 1686 features: 412 `area:highway` polygons, 2 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke”), 1255 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck — plus 17 `railway=*` features (8 `light_rail` S-Bahn tracks, 4 `platform_edge`, 3 `disused`, 2 `platform`) rendered like roads (dark ballast color, 2–3 m wide ribbons) |
 | `osm_friedenauer_bruecke.meta.json` | Extract metadata; bridge center in WGS84 and UTM33 (387056.77 E / 5814300.79 N) |
-| `osm_objects_friedenauer_bruecke.geojson` | 1359 OSM point/line objects that appear in the DOM: 411 `highway=street_lamp`, 947 `natural=tree`, 1 `natural=tree_row` — used to **mask DOM cells** (see below) |
+| `osm_objects_friedenauer_bruecke.geojson` | 1247 OSM point/line objects that appear in the DOM: 351 `highway=street_lamp`, 893 `natural=tree`, 3 `natural=tree_row` — used to **mask DOM cells** (see below) |
 | `osm_buildings_friedenauer_bruecke.geojson` | 697 OSM building polygons (from the raw bbox XML, `tools/extract_buildings.py`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights |
 | `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |

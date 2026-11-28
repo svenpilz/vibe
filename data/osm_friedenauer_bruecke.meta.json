@@ -11,23 +11,24 @@
     ]
   },
   "bbox_wgs84": [
-    13.335,
-    52.464,
+    13.3328,
+    52.4638,
     13.348,
-    52.472
+    52.4705
   ],
   "filter": {
     "area:highway": true,
     "man_made=bridge": true,
-    "highway=* (incl. road under the bridge and links)": true
+    "highway=* (incl. road under the bridge and links)": true,
+    "railway=* (train/light-rail tracks)": true
   },
   "source": "https://api.openstreetmap.org/api/0.6/map?bbox=... (ODbL, (c) OpenStreetMap contributors)",
   "counts": {
-    "features": 1967,
-    "ways": 1966,
-    "relations": 1,
-    "nodes": 10820,
-    "object_features": 1359
+    "features": 1686,
+    "ways": 1683,
+    "relations": 3,
+    "nodes": 8562,
+    "object_features": 1247
   },
   "objects_filter": {
     "highway=street_lamp": true,

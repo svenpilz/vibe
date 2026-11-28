@@ -28,7 +28,7 @@ def http_get(url, timeout=300):
 
 
 def wanted(tags):
-    return 'area:highway' in tags or tags.get('man_made') == 'bridge' or 'highway' in tags
+    return 'area:highway' in tags or tags.get('man_made') == 'bridge' or 'highway' in tags or 'railway' in tags
 
 
 def wanted_object(tags):
@@ -147,11 +147,15 @@ def extract_objects(root):
 def main():
     os.makedirs(RAW, exist_ok=True)
     os.makedirs(DATA, exist_ok=True)
-    print('downloading OSM bbox', BBOX)
-    raw = fetch_bbox(BBOX)
     osm_path = os.path.join(RAW, 'osm_friedenauer_bruecke_bbox.osm')
-    open(osm_path, 'wb').write(raw)
-    print('raw bbox saved:', osm_path, len(raw), 'bytes')
+    if os.path.exists(osm_path) and '--refresh' not in sys.argv:
+        raw = open(osm_path, 'rb').read()  # reuse cached raw bbox (offline re-run)
+        print('reusing cached raw bbox:', osm_path, len(raw), 'bytes')
+    else:
+        print('downloading OSM bbox', BBOX)
+        raw = fetch_bbox(BBOX)
+        open(osm_path, 'wb').write(raw)
+        print('raw bbox saved:', osm_path, len(raw), 'bytes')
     root = ET.fromstring(raw)
     nodes_list, ways, relations, all_ways = filter_elements(root)
     nodes = {n.get('id'): n for n in nodes_list}
@@ -168,7 +172,7 @@ def main():
         'bridge': {'osm_type': 'way', 'osm_id': int(BRIDGE_OSM_WAY), 'lat': BRIDGE_LAT, 'lon': BRIDGE_LON,
                    'utm33': [round(bridge_e, 3), round(bridge_n, 3)]},
         'bbox_wgs84': list(BBOX),
-        'filter': {'area:highway': True, 'man_made=bridge': True, 'highway=* (incl. road under the bridge and links)': True},
+        'filter': {'area:highway': True, 'man_made=bridge': True, 'highway=* (incl. road under the bridge and links)': True, 'railway=* (train/light-rail tracks)': True},
         'source': 'https://api.openstreetmap.org/api/0.6/map?bbox=... (ODbL, (c) OpenStreetMap contributors)',
         'counts': {'features': len(gj['features']), 'ways': len(ways), 'relations': len(relations), 'nodes': len(nodes_list)},
     }

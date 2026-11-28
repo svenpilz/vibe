@@ -1,9 +1,9 @@
 {
   "view": "top-down, DOM surface, all OSM elements overlaid",
-  "dom_masked_cells": 118128,
-  "elements": 1950,
-  "vertices_total": 17276,
-  "vertices_on_structure": 1039,
+  "dom_masked_cells": 118887,
+  "elements": 1673,
+  "vertices_total": 13639,
+  "vertices_on_structure": 714,
   "visibility_tol_m": 1.0,
   "on_structure_vertices_buried_below_robust_dom": 0,
   "on_structure_buried_unclamped": 0,

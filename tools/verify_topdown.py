@@ -75,6 +75,7 @@ def main():
     violations = []
     unclamped = 0
     vcache = {}  # shared-vertex cache: adjacent objects sharing an OSM node get identical heights
+    bmask = hf.building_mask(h)  # buildings occlude from above; exclude from the visibility reference
     for f in osm['features']:
         props = f['properties']
         pts, kind, poly = feature_points(f)
@@ -95,7 +96,25 @@ def main():
                                  cache=vcache, dgm_harmonic_grid=dgm_h)
             if a['on_bridge']:
                 on_struct += 1
-                ref_dom = amed if (kind == 'area' and amed is not None) else hf.dom_window_median(dom, e, n, mask=dom_mask)
+                # reference DOM for the visibility check: object-masked cells AND
+                # building footprints are excluded (they legitimately occlude from
+                # above). If too few unmasked cells remain in the window (e.g. the
+                # vertex is under a tree crown), fall back to the DGM there - the
+                # vertex IS occluded, which is fine.
+                if kind == 'area' and amed is not None:
+                    ref_dom = amed
+                else:
+                    ref_mask = bytearray(a | b for a, b in zip(dom_mask, bmask))
+                    vals = []
+                    for dn in range(-2, 3):
+                        for de in range(-2, 3):
+                            if not hf.mask_at(ref_mask, h, e + de, n + dn):
+                                vals.append(hf.sample(dom, e + de, n + dn))
+                    if len(vals) >= 3:
+                        vals.sort()
+                        ref_dom = vals[len(vals) // 2]
+                    else:
+                        ref_dom = hf.sample(dgm, e, n)
                 if ref_dom - a['height'] > VISIBLE_TOL:
                     clamped = deck_ref is not None and a['height'] >= deck_ref + hf.DECK_CLAMP - 1e-6
                     deck_snapped = (hf.in_bridge_mask(e, n, bridges)

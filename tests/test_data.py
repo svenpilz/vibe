@@ -222,6 +222,13 @@ class TestOsmData(unittest.TestCase):
         areas = [f for f in self.gj['features'] if 'area:highway' in f['properties']]
         self.assertGreater(len(areas), 100)
 
+    def test_railway_present(self):
+        rail = [f for f in self.gj['features'] if 'railway' in f['properties']]
+        self.assertGreaterEqual(len(rail), 10, 'train tracks (railway=*) must be in the OSM extract')
+        self.assertTrue(any(f['properties']['railway'] in ('rail', 'light_rail', 'subway')
+                            and f['geometry']['type'] == 'LineString' for f in rail),
+                        'need railway line features (tracks)')
+
     def test_highway_lines_present(self):
         lines = [f for f in self.gj['features'] if 'highway' in f['properties']]
         self.assertGreater(len(lines), 500)
