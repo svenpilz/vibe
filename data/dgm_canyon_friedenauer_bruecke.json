@@ -1,5 +1,5 @@
 {
-  "label": "ATKIS DGM1 (Digitales Gelaendemodell, 1 m) - canyon-centerline filled under bridges",
+  "label": "ATKIS DGM1 (Digitales Gelaendemodell, 1 m) - bridge areas masked, hole interpolated orthogonal to the bridge tangent",
   "crs": "EPSG:25833 (ETRS89 / UTM zone 33N)",
   "origin_x": 386757,
   "origin_y": 5814001,
@@ -13,12 +13,12 @@
   ],
   "source_feed": "https://gdi.berlin.de/data/dgm1/atom/0.atom",
   "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2.0), (c) Geoportal Berlin",
-  "method": "canyon-centerline fill (local): per 1 m tangential bin, min of the 3x3-smoothed DGM over occluded + near-bank (d-extent + 25 m) cells, smoothed along t (7 m), occluded cells filled with min(raw, profile interp along t)",
+  "method": "mask bridge area + interpolate orthogonal to the bridge average tangent: tangent from the main connections (road/rail lines touching the polygon in 2D with the same layer tag as the bridge, start/end extreme points; PCA fallback); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (bank from +/-2 bins), then 60x in-hole 3x3 diffusion with the rim fixed",
   "hole_cells": 3161,
-  "max_adjacent_jump_inside_hole_m": 0.5161,
-  "p99_adjacent_jump_inside_hole_m": 0.3739,
-  "max_boundary_jump_m": 8.3556,
-  "hole_fill_vs_raw_dgm_min_m": -7.945,
-  "hole_fill_vs_raw_dgm_max_m": 0.0,
-  "hole_fill_vs_raw_dgm_mean_abs_m": 1.489
+  "max_adjacent_jump_inside_hole_m": 1.6167,
+  "p99_adjacent_jump_inside_hole_m": 0.5786,
+  "max_boundary_jump_m": 2.5307,
+  "hole_fill_vs_raw_dgm_min_m": -1.661,
+  "hole_fill_vs_raw_dgm_max_m": 1.851,
+  "hole_fill_vs_raw_dgm_mean_abs_m": 0.313
 }

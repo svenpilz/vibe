@@ -109,9 +109,9 @@ class TestBuildingsData(unittest.TestCase):
 
 
 class TestCanyonGround(unittest.TestCase):
-    """DGM with the bridge-occluded hole filled along the local canyon
-    centerline (per-bin min over occluded+near-bank cells, smoothed along t,
-    clipped by raw): tools/harmonize_ground.py -> data/dgm_canyon_friedenauer_bruecke.*"""
+    """DGM with the bridge area masked and the hole interpolated ORTHOGONAL to
+    the bridge axis (per-bin cross-normal linear interp + in-hole diffusion):
+    tools/harmonize_ground.py -> data/dgm_canyon_friedenauer_bruecke.*"""
 
     @classmethod
     def setUpClass(cls):
@@ -158,7 +158,7 @@ class TestCanyonGround(unittest.TestCase):
         self.assertLess(jumps[-1], 2.0, 'no large jump even next to the rough boundary')
 
     def test_no_trench_under_bridge(self):
-        # canyon-centerline fill: the ground under the bridge polygon must be
+        # orthogonal-interp fill: the ground under the bridge polygon must be
         # continuous with the surrounding ground, NOT cut down to distant low
         # ground (canal ~1.3 km away)
         import heightfield as hf
@@ -254,34 +254,69 @@ class TestRegionGrids(unittest.TestCase):
                                 and h['origin_y'] <= n < h['origin_y'] + h['nrows'] * h['cellsize'],
                                 f'{name} must be inside the {name} region grid extent')
 
-    def test_region_canyon_follows_cut(self):
-        # the under-bridge fill must FOLLOW the canyon found in the DGM, not fill
-        # flat at rim level: bridge way/971098920 has a deep cut (~30 m) under
-        # part of its polygon (raw DGM min there is 30.3 m while the rim is ~38 m)
+    def test_region_under_bridge_orthogonal_interp(self):
+        # the bridge area is masked in the elevation field and the hole is
+        # interpolated ORTHOGONAL to the bridge axis: the filled ground under the
+        # bridge must be continuous with the rim (no trench, no dunes) and must
+        # NOT copy the broken raw DGM under the polygon
         import heightfield as hf
         _, u = load_grid('dgm_canyon_osm_region')
         _, g = load_grid('dgm_osm_region')
         osm = hf.dedupe_areas(hf.load_osm())
-        f = next(x for x in osm['features'] if x['properties'].get('osm_id') == 971098920)
+        f = next(x for x in osm['features'] if x['properties'].get('osm_id') == 396510718)
         poly = hf.project_ring(hf.geojson_rings(f)[0])
         h = self.dgm_h
         nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
-        inside = []
+        inside, rim = [], []
         for row in range(nr):
             n = h['origin_y'] + (row + 0.5) * cs
             for col in range(nc):
                 e = h['origin_x'] + (col + 0.5) * cs
+                i = row * nc + col
                 if hf.point_in_poly(e, n, poly):
-                    inside.append((row * nc + col, g[row * nc + col]))
+                    inside.append((i, u[i], g[i]))
+                elif g[i] == u[i]:
+                    for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        rr, cc = row + dr, col + dc
+                        if 0 <= rr < nr and 0 <= cc < nc:
+                            ee = h['origin_x'] + (cc + 0.5) * cs
+                            nn = h['origin_y'] + (rr + 0.5) * cs
+                            if hf.point_in_poly(ee, nn, poly):
+                                rim.append(g[i])
+                                break
         self.assertGreater(len(inside), 1000)
-        raw_min = min(v for _, v in inside)
-        fill_min = min(u[i] for i, _ in inside)
-        rim = [v for i, v in inside if g[i] > raw_min + 3.0]  # dune/rim cells
-        self.assertLess(raw_min, 32.0, 'precondition: a deep cut (~30 m) exists under bridge 971098920')
-        self.assertLess(fill_min, raw_min + 1.0,
-                        'the fill must follow the canyon down to the cut bottom under the bridge')
-        self.assertGreater(fill_min, raw_min - 8.0,
-                           'but not below the local cut (no trench from distant low ground)')
+        self.assertGreater(len(rim), 100)
+        import statistics
+        fill_mean = statistics.mean(v for _, v, _ in inside)
+        rim_mean = statistics.mean(rim)
+        self.assertLess(abs(fill_mean - rim_mean), 3.0,
+                        'filled ground under the bridge must match the rim level (orthogonal interpolation, no trench)')
+        # boundary continuity: hole cells adjacent to the rim must be close to it
+        jumps = []
+        for row in range(nr):
+            for col in range(nc):
+                e = h['origin_x'] + (col + 0.5) * cs
+                n = h['origin_y'] + (row + 0.5) * cs
+                if not hf.point_in_poly(e, n, poly):
+                    continue
+                for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    rr, cc = row + dr, col + dc
+                    if 0 <= rr < nr and 0 <= cc < nc:
+                        ee = h['origin_x'] + (cc + 0.5) * cs
+                        nn = h['origin_y'] + (rr + 0.5) * cs
+                        if not hf.point_in_poly(ee, nn, poly) and g[rr * nc + cc] == u[rr * nc + cc]:
+                            jumps.append(abs(u[row * nc + col] - g[rr * nc + cc]))
+        jumps.sort()
+        self.assertGreater(len(jumps), 100)
+        # the polygon edge can cross real terrain gradients (at the cutting edge
+        # the raw rim cells around a single hole cell span ~5 m diagonally), so a
+        # perfect boundary match is impossible there; where the terrain is smooth
+        # the fill must be seam-free (median jump small), and no seam beyond the
+        # terrain's own gradient may be introduced (p99 bounded)
+        self.assertLess(jumps[len(jumps) // 2], 0.5,
+                        'orthogonal interpolation must be continuous with the rim at the hole boundary')
+        self.assertLess(jumps[int(0.99 * (len(jumps) - 1))], 3.0,
+                        'no boundary seam beyond the raw terrain gradient at the polygon edge')
 
     def test_viewer_uses_region_grids(self):
         with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:

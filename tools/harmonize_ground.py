@@ -3,17 +3,20 @@
 The DGM under bridges is not robust (artifacts/dunes; the DOM is occluded by the
 deck). Neither a Laplace (harmonic) fill nor the bridge polygon's own axis is
 ideal: harmonic fills create dunes, and the bridge direction is only an
-approximation of the cut it spans. Instead, for each bridge polygon, work in
-bridge-axis coordinates (t tangential, d cross-normal) and find the cut/canyon
-under the bridge in the DGM itself: per 1 m tangential bin, the min of the
-3x3-smoothed DGM over the occluded cells of the bin plus the near-bank cells
-(within the polygon's cross-normal extent + 25 m). The profile is smoothed along
-t (7 m moving average) and every occluded cell is filled with
-min(raw cell, profile interpolated along t): valid raw ground (cutting floor
-where the DGM is intact) is kept, dune artifacts are clipped to the local canyon
-level, and the fill follows the canyon smoothly along the bridge. Distant low
-ground (the canal ~1.3 km away) is outside the occluded/near-bank cells of each
-bin, so it cannot cut a trench.
+approximation of the cut it spans. Instead, for each bridge polygon this is a 2D problem: MASK the bridge area
+in the elevation field (the raw DGM there carries dune artifacts) and
+interpolate the hole ORTHOGONAL to the bridge's average tangent. The tangent is
+taken from the bridge's main connections (start/end): road/rail lines that touch
+the bridge polygon in 2D (a vertex inside the polygon or within 2 m of its edges)
+AND carry the same `layer` tag as the bridge; the tangent is the direction between
+their extreme points projected on the polygon. PCA of the polygon is only the
+fallback since it can be diagonal for L-shaped/rectangular polygons. Per 1 m bin across the bridge,
+occluded cells are linearly interpolated along the orthogonal axis between the
+valid non-occluded cells (np.interp uses only the nearest bank cells per side,
+so distant low ground like the canal ~1.3 km away cannot cut a trench), then a
+diffusion inside the mask only (rim fixed) smooths the fill along the bin axis.
+Result: the ground under the bridge is the smooth continuation of the terrain
+on both sides, following the cut the road/tracks below run in - not the deck.
 
 Usage: python3 tools/harmonize_ground.py [in_base] [out_base]
 (defaults: dgm_friedenauer_bruecke -> dgm_canyon_friedenauer_bruecke)
@@ -31,9 +34,52 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(REPO, 'data')
 
 
-def fill_poly(g, h, poly):
-    """Fill the cells inside one bridge polygon from the cut-centerline profile.
+def bridge_tangent(poly, osm, pca_axis, bridge_layer=None):
+    """Main bridge tangent from the bridge's main connections (start/end): the
+    road/rail lines that touch the bridge polygon in 2D (a vertex inside the
+    polygon or within 2 m of its edges) AND carry the same `layer` tag as the
+    bridge itself. The tangent is the direction between their extreme points
+    projected on the polygon (the start->end connection direction). Falls back
+    to the PCA axis (which can be diagonal for L-shaped/rectangular polygons)."""
+    pts = np.array(poly)
+    c = pts.mean(axis=0)
+    conn = []
+    for f in osm['features']:
+        p = f['properties']
+        if f['geometry']['type'] != 'LineString':
+            continue
+        if not (p.get('highway') or p.get('railway')):
+            continue
+        # only lines on the bridge's own layer are its connections; tracks
+        # passing under (different layer) run across the bridge, not along it
+        if str(p.get('layer')) != str(bridge_layer):
+            continue
+        coords = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+        inside = [q for q in coords if hf.point_in_poly(q[0], q[1], poly)]
+        if not inside and not any(hf.dist_to_poly_edges(q[0], q[1], poly) <= 2.0 for q in coords):
+            continue
+        conn.extend(inside or coords)
+    if len(conn) >= 2:
+        P = np.array(conn)
+        proj = (P - c) @ pca_axis
+        p0, p1 = P[int(np.argmin(proj))], P[int(np.argmax(proj))]
+        v = p1 - p0
+        n = np.linalg.norm(v)
+        if n > 5.0:
+            return v / n
+    return pca_axis
 
+
+def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None):
+    """Fill the cells inside one bridge polygon from the surrounding valid DGM.
+
+    2D problem: the bridge area is MASKED in the elevation field (the raw DGM
+    there carries dune artifacts) and the hole is interpolated ORTHOGONAL to the
+    bridge's average tangent (PCA axis of the polygon): per 1 m bin across,
+    linear interpolation along the axis between the valid non-occluded cells
+    (np.interp uses only the nearest bank cells on each side, so distant low
+    ground like the canal ~1.3 km away cannot cut a trench), then a diffusion
+    inside the mask only (rim fixed) smooths the fill along the bin axis too.
     Returns (occ, filled)."""
     nr, nc, cs = h['nrows'], h['ncols'], h['cellsize']
     nodata = h['nodata']
@@ -41,61 +87,80 @@ def fill_poly(g, h, poly):
     c = pts.mean(axis=0)
     cov = np.cov((pts - c).T)
     evals, evecs = np.linalg.eigh(cov)
-    a = evecs[:, int(np.argmax(evals))]      # bridge tangential axis (coordinate system only)
+    pca = evecs[:, int(np.argmax(evals))]
+    a = bridge_tangent(poly, osm, pca, bridge_layer)  # main connection start->end (PCA fallback)
+    if axis is None:
+        axis = np.array([-a[1], a[0]])       # orthogonal to the bridge tangent
+    axis = np.asarray(axis, dtype=np.float64)
+    axis = axis / np.linalg.norm(axis)
+    perp = np.array([-axis[1], axis[0]])     # bin axis (across the integration direction)
     xs = pts[:, 0]
     ys = pts[:, 1]
+    # local sub-window around the polygon (banks only needed nearby; keeps the
+    # region-wide run fast - the fill is a local 2D problem)
+    margin = 250.0
+    r0 = max(0, int((ys.min() - margin - h['origin_y']) / cs) - 1)
+    r1 = min(nr, int((ys.max() + margin - h['origin_y']) / cs) + 2)
+    c0 = max(0, int((xs.min() - margin - h['origin_x']) / cs) - 1)
+    c1 = min(nc, int((xs.max() + margin - h['origin_x']) / cs) + 2)
     occ = np.zeros((nr, nc), dtype=bool)
-    for row in range(max(0, int((ys.min() - h['origin_y']) / cs - 0.5)),
-                     min(nr, int((ys.max() - h['origin_y']) / cs - 0.5) + 2)):
-        n = h['origin_y'] + (row + 0.5) * cs
-        for col in range(max(0, int((xs.min() - h['origin_x']) / cs - 0.5)),
-                         min(nc, int((xs.max() - h['origin_x']) / cs - 0.5) + 2)):
-            e = h['origin_x'] + (col + 0.5) * cs
-            if hf.point_in_poly(e, n, poly):
-                occ[row, col] = True
-    if not occ.any():
-        return occ, g.copy()
-    rr, cc = np.meshgrid(np.arange(nr), np.arange(nc), indexing='ij')
+    rr, cc = np.meshgrid(np.arange(r0, r1), np.arange(c0, c1), indexing='ij')
     ee = h['origin_x'] + (cc + 0.5) * cs
     nn = h['origin_y'] + (rr + 0.5) * cs
-    t = (ee - c[0]) * a[0] + (nn - c[1]) * a[1]
-    d = -(ee - c[0]) * a[1] + (nn - c[1]) * a[0]   # cross-normal
-    valid = g != nodata
-    bank = valid & ~occ
+    inside = np.zeros(ee.shape, dtype=bool)
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            cond = ((yi > nn) != (yj > nn)) & (ee < (xj - xi) * (nn - yi) / (yj - yi) + xi)
+        inside ^= cond
+        j = i
+    occ[r0:r1, c0:c1] = inside
+    if not inside.any():
+        return occ, g.copy()
+    s = (ee - c[0]) * axis[0] + (nn - c[1]) * axis[1]      # integration direction
+    w = (ee - c[0]) * perp[0] + (nn - c[1]) * perp[1]      # bin axis (across)
+    wbin = np.round(w).astype(np.int64)
+    gsub = g[r0:r1, c0:c1]
+    valid = gsub != nodata
+    bank = valid & ~inside
     from scipy.ndimage import uniform_filter
-    gs = uniform_filter(np.where(valid, g, np.inf), size=3)
-    tbin = np.round(t).astype(np.int64)
-    # canyon profile ALONG the bridge axis, found in the DGM itself: per 1 m
-    # tangential bin, the min of the 3x3-smoothed DGM over the occluded cells of
-    # the bin (the cut under the bridge) AND over the near-bank cells (within the
-    # polygon's cross-normal extent + 25 m, so a cutting visible just outside the
-    # polygon is followed too). Distant low ground (the canal ~1.3 km away) is
-    # NOT in the bin's occluded/near-bank cells, so it cannot cut a trench.
-    d_occ_max = float(np.abs(d[occ]).max()) if occ.any() else 0.0
-    near = bank & (np.abs(d) <= d_occ_max + 25.0)
-    src = occ | near
-    bb = tbin[src]
-    vv = gs[src]
-    order = np.argsort(bb, kind='stable')
-    bb = bb[order]
-    vv = vv[order]
-    uniq, first = np.unique(bb, return_index=True)
-    prof_h = np.minimum.reduceat(vv, first) if len(uniq) else np.array([])
-    prof_t = uniq.astype(np.float64)
-    # smooth the cut-bottom profile along t (7 m moving average) so the fill is
-    # interpolated smoothly along the canyon, not per-bin steps
-    if len(prof_h) >= 3:
-        k = min(7, len(prof_h))
-        prof_h = np.convolve(prof_h, np.ones(k) / k, mode='same')
-    # fill occluded cells with min(raw cell, canyon profile interpolated along t):
-    # valid raw ground (e.g. the cutting floor where the DGM is intact) is kept,
-    # dune artifacts are clipped down to the local canyon level
-    filled = g.copy()
-    if len(prof_t):
-        prof_at = np.interp(t[occ], prof_t, prof_h)
-        raw = np.where(valid[occ], g[occ], np.inf)
-        filled[occ] = np.minimum(raw, prof_at)
-    return occ, filled
+    # bank values are the RAW rim cells (the rim looks correct), so the
+    # interpolated hole edge is continuous with the surrounding DGM at the
+    # polygon boundary; the in-hole diffusion below smooths the interior
+    bank_by_bin = {}
+    for r, c in np.argwhere(bank):
+        bank_by_bin.setdefault(int(wbin[r, c]), []).append((float(s[r, c]), float(gsub[r, c])))
+    occ_by_bin = {}
+    for r, c in np.argwhere(inside):
+        occ_by_bin.setdefault(int(wbin[r, c]), []).append((r, c))
+    all_bank = np.array(sorted((float(s[r, c]), float(gsub[r, c])) for r, c in np.argwhere(bank))) if bank.any() else None
+    TWIN = 2  # +/- bins along the cross axis: bank cells from a 5 m window smooth
+              # the fill along the bridge too (no per-bin steps)
+    filled = gsub.astype(np.float64).copy()
+    for b, cells in occ_by_bin.items():
+        pts = []
+        for wb in range(b - TWIN, b + TWIN + 1):
+            pts.extend(bank_by_bin.get(wb, []))
+        pts = sorted(pts)
+        if pts:
+            dd = np.array([p[0] for p in pts])
+            vv2 = np.array([p[1] for p in pts])
+        elif all_bank is not None and len(all_bank):
+            dd, vv2 = all_bank[:, 0], all_bank[:, 1]  # fallback: nearest bank overall
+        else:
+            dd = vv2 = None
+        for r, c in cells:
+            filled[r, c] = np.interp(s[r, c], dd, vv2) if dd is not None else gsub[r, c]
+    # smooth the filled hole (diffusion inside the mask only, rim stays fixed at
+    # the bank values) so the interpolation is also smooth along the bin axis
+    for _ in range(60):
+        sm = uniform_filter(filled, size=3, mode='nearest')
+        filled = np.where(inside, sm, filled)
+    out = g.copy()
+    out[r0:r1, c0:c1] = filled
+    return occ, out
 
 
 def main():
@@ -106,12 +171,19 @@ def main():
     nodata = h['nodata']
     g = np.array(dgm, dtype=np.float64).reshape(nr, nc)
     osm = hf.dedupe_areas(hf.load_osm())
-    bridges = hf.bridge_polygons(osm)
+    bridges = []
+    for f in osm['features']:
+        if f['properties'].get('man_made') == 'bridge':
+            layer = f['properties'].get('layer')
+            for ring in hf.geojson_rings(f):
+                bridges.append((hf.project_ring(ring), layer))
 
     u = g.copy()
     occ_all = np.zeros((nr, nc), dtype=bool)
-    for poly in bridges:
-        occ, filled = fill_poly(g, h, poly)
+    for poly, blayer in bridges:
+        # interpolation direction = orthogonal to the bridge's AVERAGE tangent
+        # (2D problem: mask the bridge area, interpolate the hole across it)
+        occ, filled = fill_poly(g, h, poly, osm, bridge_layer=blayer)
         occ_all |= occ
         u[occ] = filled[occ]
 
@@ -132,7 +204,7 @@ def main():
                 bjump = max(bjump, abs(u[r, c] - g[rr, cc]))
     diff = u[hole] - g[hole]
     metrics = {
-        'method': 'canyon-centerline fill (local): per 1 m tangential bin, min of the 3x3-smoothed DGM over occluded + near-bank (d-extent + 25 m) cells, smoothed along t (7 m), occluded cells filled with min(raw, profile interp along t)',
+        'method': 'mask bridge area + interpolate orthogonal to the bridge average tangent: tangent from the main connections (road/rail lines touching the polygon in 2D with the same layer tag as the bridge, start/end extreme points; PCA fallback); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (bank from +/-2 bins), then 60x in-hole 3x3 diffusion with the rim fixed',
         'hole_cells': int(hole.sum()),
         'max_adjacent_jump_inside_hole_m': round(jumps[-1], 4) if jumps else 0.0,
         'p99_adjacent_jump_inside_hole_m': round(jumps[int(0.99 * (len(jumps) - 1))], 4) if jumps else 0.0,
@@ -147,7 +219,7 @@ def main():
     with open(base + '.bin', 'wb') as f:
         f.write(u.astype('<f4').tobytes())
     header = {k: h[k] for k in ('label', 'crs', 'origin_x', 'origin_y', 'cellsize', 'ncols', 'nrows', 'nodata', 'value_convention', 'source_tiles', 'source_feed', 'license') if k in h}
-    header['label'] = header.get('label', '') + ' - canyon-centerline filled under bridges'
+    header['label'] = header.get('label', '') + ' - bridge areas masked, hole interpolated orthogonal to the bridge tangent'
     header.update(metrics)
     with open(base + '.json', 'w', encoding='utf-8') as f:
         json.dump(header, f, ensure_ascii=False, indent=2)
