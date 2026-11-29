@@ -63,8 +63,11 @@ export function renderable(props) {
 // roof height for an extruded building: the DOM median on the footprint, unless
 // the building maps to ground level there (domRoof - base < MIN_ROOF_M) - then it
 // was built after the DOM was captured and we fall back to a heuristic height
-// from OSM building:levels (levels x 3 m; height tag; default 3 levels)
+// from OSM building:levels (levels x 3 m; height tag; researched typical height
+// for height-limited types - garage/garages 3 m, shed 2.5 m, bus shelter 2.5 m -
+// else 3 levels)
 export const MIN_ROOF_M = 3.0;
+export const LOW_TYPE_HEIGHT_M = { garage: 3.0, garages: 3.0, shed: 2.5, shelter: 2.5 };
 export function roofHeightWithFallback(domRoof, base, props) {
   if (domRoof !== null && domRoof !== undefined && domRoof - base >= MIN_ROOF_M) return domRoof;
   let h = null;
@@ -74,7 +77,11 @@ export function roofHeightWithFallback(domRoof, base, props) {
     const hh = parseFloat(props.height);
     if (Number.isFinite(hh) && hh > 0) h = hh;
   }
-  if (h === null) h = 9.0;
+  if (h === null) {
+    const t = String(props.building ?? props['building:part']
+      ?? (props.amenity === 'shelter' || props.shelter_type ? 'shelter' : '')).toLowerCase();
+    h = LOW_TYPE_HEIGHT_M[t] ?? 9.0;
+  }
   return base + h;
 }
 

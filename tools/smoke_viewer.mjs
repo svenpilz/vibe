@@ -296,6 +296,13 @@ if (!osm3d.renderable({ highway: 'footway', footway: 'sidewalk' })) fail.push('h
 if (osm3d.roofHeightWithFallback(45.2, 45.0, { 'building:levels': '4' }) !== 57.0) fail.push('levels fallback wrong');
 if (osm3d.roofHeightWithFallback(52.0, 45.0, { 'building:levels': '4' }) !== 52.0) fail.push('DOM roof must win when >= 3 m above base');
 if (osm3d.roofHeightWithFallback(null, 45.0, {}) !== 54.0) fail.push('default 3-level fallback wrong');
+// height-limited outbuildings fall back to researched typical heights (~one level)
+if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'garage' }) !== 48.0) fail.push('garage fallback must be ~3 m');
+if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'garages' }) !== 48.0) fail.push('garage-row fallback must be ~3 m');
+if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'shed' }) !== 47.5) fail.push('shed fallback must be ~2.5 m');
+if (osm3d.roofHeightWithFallback(null, 45.0, { amenity: 'shelter', shelter_type: 'public_transport' }) !== 47.5) fail.push('bus shelter fallback must be ~2.5 m');
+if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'garage', height: '4.5' }) !== 49.5) fail.push('explicit height tag must win over the type default');
+if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'shed', 'building:levels': '1' }) !== 48.0) fail.push('explicit levels must win over the type default');
 if (nArea !== expectedAreas) fail.push(`areas ${nArea} != ${expectedAreas} after dedupe`);
 if (dropped < 10) fail.push(`dedupe dropped only ${dropped} coincident area polygons`);
 if (renderFeatures.some(f => f.properties.osm_id === 1115383773)) fail.push('known duplicate area 1115383773 not deduped');

@@ -348,7 +348,14 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    footprint maps to **ground level in the DOM** (< 3 m above the DGM base), the
    building was built after the DOM was captured — then a heuristic height from
    OSM `building:levels` (`levels×3 m`, else the `height` tag, else 3 levels =
-   9 m) is used instead (`roofHeightWithFallback` in `src/osm3d.js`). Validated
+   9 m) is used instead (`roofHeightWithFallback` in `src/osm3d.js`).
+   Height-limited outbuildings are handled like **one-level buildings** with
+   researched typical heights instead of the 9 m default: `building=garage(s)`
+   ≈ **3 m** (prefab garages 2.46–3.5 m; permitted-development overall max 3 m
+   flat roof / eaves ≤ 2.5 m), `building=shed` ≈ **2.5 m** (typical garden-shed
+   ridge 2–2.5 m, 2.5 m planning cap), bus shelters (`amenity=shelter` /
+   `shelter_type=public_transport`) ≈ **2.5 m** (regulatory minimum headroom
+   2.2 m under the eaves, roof ≈ 2.4–2.5 m). Validated
    against OSM `building:levels` (`levels×3 m` underestimates by ~5 m median
    since it misses roofs/attics; the DOM height is the measured value — see
    `test_building_heights_from_elevation_data`).
