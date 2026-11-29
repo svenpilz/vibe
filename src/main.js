@@ -56,22 +56,60 @@ let learnedMaskGrid = null;
 let tophatMaskGrid = null;
 let domthBuilder = null;
 
-// frustum culling: only render what is potentially visible (bounding-sphere test
-// per feature mesh, re-evaluated throttled on camera moves)
+// frustum culling: only render what is potentially visible. A uniform-grid
+// spatial index (mesh bounding spheres bucketed into 250 m cells) limits the
+// per-update frustum tests to the meshes in the frustum's 2D footprint;
+// re-evaluated throttled on camera moves
+const VIS_CELL = 250; // m
 const frustum = new THREE.Frustum();
 const projView = new THREE.Matrix4();
-const tmpSphere = new THREE.Sphere();
+const unproj = new THREE.Vector3();
+let visIndex = null; // Map "cx:cz" -> mesh[]
 let visTimer = null;
-function updateVisibility() {
-  projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  frustum.setFromProjectionMatrix(projView);
+function buildVisIndex() {
+  visIndex = new Map();
   for (const m of osmGroup.children) {
     if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
     const bs = m.geometry.boundingSphere;
-    tmpSphere.center.copy(bs.center).applyMatrix4(m.matrixWorld);
-    tmpSphere.radius = bs.radius;
-    m.visible = frustum.intersectsSphere(tmpSphere);
+    const x0 = Math.floor((bs.center.x - bs.radius) / VIS_CELL);
+    const x1 = Math.floor((bs.center.x + bs.radius) / VIS_CELL);
+    const z0 = Math.floor((bs.center.z - bs.radius) / VIS_CELL);
+    const z1 = Math.floor((bs.center.z + bs.radius) / VIS_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const k = cx + ':' + cz;
+        let arr = visIndex.get(k);
+        if (!arr) visIndex.set(k, arr = []);
+        arr.push(m);
+      }
+    }
   }
+}
+function updateVisibility() {
+  if (!visIndex) buildVisIndex();
+  camera.updateMatrixWorld();
+  projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  frustum.setFromProjectionMatrix(projView);
+  // conservative x/z footprint of the frustum (its 8 NDC corners unprojected)
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const nx of [-1, 1]) for (const ny of [-1, 1]) for (const nz of [-1, 1]) {
+    unproj.set(nx, ny, nz).unproject(camera);
+    if (unproj.x < minX) minX = unproj.x;
+    if (unproj.x > maxX) maxX = unproj.x;
+    if (unproj.z < minZ) minZ = unproj.z;
+    if (unproj.z > maxZ) maxZ = unproj.z;
+  }
+  const cx0 = Math.floor(minX / VIS_CELL), cx1 = Math.floor(maxX / VIS_CELL);
+  const cz0 = Math.floor(minZ / VIS_CELL), cz1 = Math.floor(maxZ / VIS_CELL);
+  const candidates = new Set();
+  for (let cx = cx0; cx <= cx1; cx++) {
+    for (let cz = cz0; cz <= cz1; cz++) {
+      const arr = visIndex.get(cx + ':' + cz);
+      if (arr) for (const m of arr) candidates.add(m);
+    }
+  }
+  for (const m of osmGroup.children) m.visible = false;
+  for (const m of candidates) m.visible = frustum.intersectsSphere(m.geometry.boundingSphere);
 }
 function scheduleVisibility() {
   // throttle (not debounce): while the camera keeps moving, re-cull at most
@@ -242,6 +280,7 @@ function rebuildOsm() {
     }
   }
   scene.add(osmGroup);
+  buildVisIndex();
   updateVisibility();
   const terrainLabel = state.terrain === 'none' ? 'off'
     : state.terrain === 'domf' ? `DOM filtered - CNN elevations (height colors ${state.heightColors ? 'on' : 'off'})`

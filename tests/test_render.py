@@ -391,6 +391,7 @@ class TestSampler(unittest.TestCase):
         with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:
             main_js = f.read()
         self.assertIn('frustum', main_js, 'viewer must frustum-cull feature meshes')
+        self.assertIn('visIndex', main_js, 'visibility checks must use a spatial index over mesh bounding spheres')
         self.assertIn("controls.addEventListener('change', scheduleVisibility)", main_js,
                       'visibility must be re-evaluated on camera moves')
         self.assertNotIn('clearTimeout(visTimer)', main_js,
