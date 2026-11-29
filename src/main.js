@@ -9,7 +9,6 @@ import {
   polygonCentroid, ringsOf, renderable, roofHeightWithFallback, inBridgeMask,
 } from './osm3d.js';
 
-const statusEl = document.getElementById('status');
 const splashEl = document.getElementById('splash');
 const splashMsgEl = document.getElementById('splashMsg');
 const tick = () => new Promise((r) => setTimeout(r, 30)); // let the splash paint between phases
@@ -60,7 +59,6 @@ let groundMesh = null;
 let osmGroup = new THREE.Group();
 let maskFn = null;
 let renderFeatures = null;
-let domthBuilder = null;
 let assignOptsFn = null;
 
 // frustum culling: only render what is potentially visible. A uniform-grid
@@ -177,7 +175,7 @@ function colorFor(props) {
 } 
 
 function buildTerrain(name) {
-  const grid = name === 'domth' && domthBuilder ? domthBuilder() : grids[name];
+  const grid = grids[name];
   const h = grid.header;
   const vals = grid.values;
   const nc = h.ncols;
@@ -244,26 +242,13 @@ function refreshTerrain() {
 
 let rebuilding = false;
 let rebuildAgain = false;
-const osmStats = { areas: 0, bridges: 0, lines: 0, errors: 0 };
-function updateStatus() {
-  const terrainLabel = state.terrain === 'none' ? 'off'
-    : state.terrain === 'domf' ? `DOM filtered - CNN elevations (height colors ${state.heightColors ? 'on' : 'off'})`
-    : state.terrain === 'domth' ? `DOM top-hat (height colors ${state.heightColors ? 'on' : 'off'})`
-    : state.terrain === 'domt' ? `CNN training target - DGM + DOM on protected (height colors ${state.heightColors ? 'on' : 'off'})`
-    : `${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'})`;
-  statusEl.textContent = `terrain ${terrainLabel} | areas ${osmStats.areas} (bridges ${osmStats.bridges}) | lines ${osmStats.lines}${osmStats.errors ? ` | build errors ${osmStats.errors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
-}
 async function rebuildOsm() {
   if (rebuilding) { rebuildAgain = true; return; }
   rebuilding = true;
   scene.remove(osmGroup);
   for (const m of osmGroup.children) m.geometry.dispose(); // free GPU buffers of the previous build
   osmGroup = new THREE.Group();
-  let nAreas = 0;
-  let nLines = 0;
-  let nBridge = 0;
   const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, map: asphaltTexture });
-  let nErrors = 0;
   for (let fi = 0; fi < renderFeatures.length; fi++) {
     const f = renderFeatures[fi];
     if (fi % 400 === 0) {
@@ -286,12 +271,8 @@ async function rebuildOsm() {
         const m = new THREE.Mesh(g, mat);
         m.renderOrder = p['man_made'] === 'bridge' ? 10 : isArea ? 5 : 6;
         osmGroup.add(m);
-        if (p['man_made'] === 'bridge') nBridge++;
       }
-      if (isArea) nAreas++;
-      else nLines++;
     } catch (e) {
-      nErrors++;
     }
   }
   scene.add(osmGroup);
@@ -299,11 +280,6 @@ async function rebuildOsm() {
   updateVisibility();
   rebuilding = false;
   if (rebuildAgain) { rebuildAgain = false; rebuildOsm(); }
-  osmStats.areas = nAreas;
-  osmStats.bridges = nBridge;
-  osmStats.lines = nLines;
-  osmStats.errors = nErrors;
-  updateStatus();
 }
 
 const raycaster = new THREE.Raycaster();
@@ -344,13 +320,11 @@ function wireUi() {
     r.addEventListener('change', () => {
       state.terrain = r.value;
       refreshTerrain(); // OSM geometry does not depend on the terrain view
-      updateStatus();
     });
   });
   document.getElementById('heightColors').addEventListener('change', (ev) => {
     state.heightColors = ev.target.checked;
     refreshTerrain();
-    updateStatus();
   });
   document.getElementById('showLines').addEventListener('change', (ev) => {
     state.showLines = ev.target.checked;
@@ -371,7 +345,7 @@ function wireUi() {
     wireUi();
     setSplash('downloading data: DGM/DOM 1 m region grids, masks, CNN elevation grid, OSM extract, buildings…');
     await tick();
-    const [dgm, dgmCanyon, dom, osmData, objData, bldData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dgmCanyon, dom, osmData, objData, bldData, learnedMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_osm_region'),
       loadGrid('data/dgm_canyon_osm_region'),
       loadGrid('data/dom_osm_region'),
@@ -379,7 +353,6 @@ function wireUi() {
       loadJson('data/osm_objects_friedenauer_bruecke.geojson'),
       loadJson('data/osm_buildings_friedenauer_bruecke.geojson'),
       loadU8('data/dom_object_mask_osm_region'),
-      loadU8('data/dom_tophat_mask_osm_region'),
       loadU8('data/protected_mask_osm_region'),
       loadU8('data/vegetation_mask_osm_region'),
       loadGrid('data/dom_cnn_height_osm_region'),
@@ -397,31 +370,12 @@ function wireUi() {
     const domMask = buildDomMask(objData, dom, dgm, protectedMask, vegMask);
     maskFn = (e, n) => maskAt(domMask, dom.header, e, n)
       || maskAt(learnedMask.values, learnedMask.header, e, n)
-      || maskAt(tophatMask.values, tophatMask.header, e, n)
       // catch-all: any spike >= 2 m above the DGM outside protected surfaces is
       // an object (tree/lamp/mast/car) - the filtered DOM is the DGM there
       || (!maskAt(protectedMask.values, protectedMask.header, e, n)
           && samplers.dom(e, n) - samplers.dgm(e, n) >= 2.0);
-    // the DOM top-hat grid is a 7.2M-cell loop - build it lazily on first use of
-    // the "domth" radio view so loading stays fast
-    luts.domth = luts.dom;
-    domthBuilder = () => {
-      if (!grids.domth) {
-        const h = dom.header;
-        const nc = h.ncols;
-        const domthValues = new Float32Array(dom.values.length);
-        for (let i = 0; i < dom.values.length; i++) {
-          const e = h.origin_x + (i % nc + 0.5) * h.cellsize;
-          const n = h.origin_y + (Math.floor(i / nc) + 0.5) * h.cellsize;
-          domthValues[i] = maskAt(tophatMask.values, tophatMask.header, e, n) ? dgm.values[i] : dom.values[i];
-        }
-        grids.domth = { header: h, values: domthValues };
-        samplers.domth = makeSampler(grids.domth);
-      }
-      return grids.domth;
-    };
     // the whole scene uses the region-wide pipeline outputs: masks
-    // (protected/vegetation/learned/top-hat), the CNN filtered-DOM grid and
+    // (protected/vegetation/learned), the CNN filtered-DOM grid and
     // the CNN training-target grid all cover the full OSM region
     // (dgm/dom_osm_region), so the filtered DOM - not the raw DGM - drives
     // elevations everywhere, incl. S Schoeneberg and Innsbrucker Platz
@@ -536,6 +490,5 @@ function wireUi() {
     });
   } catch (err) {
     setSplash(`failed: ${err.message} (serve the repo root, e.g. python3 -m http.server)`);
-    statusEl.textContent = `failed: ${err.message} (serve the repo root, e.g. python3 -m http.server)`;
   }
 })();

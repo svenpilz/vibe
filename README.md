@@ -5,10 +5,10 @@ Combines OpenStreetMap polygons/lines (`area:highway`, `man_made=bridge`,
 Berlin-Schöneberg — extended to include **S Schöneberg** and **Innsbrucker
 Platz** to the north/east (OSM bbox 13.331, 52.4625 – 13.381, 52.4805) — with
 Berlin's official 1 m height rasters **DGM1** and **DOM1**, to render the OSM
-polygons in a 3D viewer with Google-Earth-style mouse controls.
+polygons in a 3D viewer with orbit/pan/zoom mouse controls.
 
 Status: **implemented** — 3D viewer combining OSM polygons/lines with the DGM/DOM
-grids, Google-Earth-style mouse controls, height-color mode, and an offline
+grids, mouse controls, height-color mode, and an offline
 verification of the rendering against the official DOM (see “Verification”).
 
 ## Run
@@ -42,10 +42,10 @@ bridge area inside its own bridge polygon). Overlay
 image: `data/raw/topdown_dom_overlay.png` (DOM height colors + all OSM elements;
 flagged vertices in red).
 
-Controls (Google Earth style, three.js `OrbitControls` with the MapControls
+Controls (three.js `OrbitControls` with the MapControls
 button mapping): **wheel zooms at the cursor, left-drag pans in the ground
 plane, right-drag rotates around the point under the cursor**. Panel: terrain toggle (off by default —
-light-gray background; optional DGM / DOM / DOM-filtered / top-hat / CNN-target
+light-gray background; optional DGM / DOM / DOM-filtered / CNN-target
 terrain mesh), height-color mode (official palette), area/line toggles; hover
 shows DGM/DOM at the cursor when the terrain is visible.
 
@@ -89,8 +89,8 @@ hover readout lets you compare DGM/DOM per point.
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
 | `dgm_canyon_friedenauer_bruecke.json` + `.bin` | DGM1 with the bridge-occluded hole masked and interpolated along the covered-features (motorway) tangent (`tools/harmonize_ground.py`; the raw DGM has dune artifacts under bridges) — used for the ground layer and under-bridge features |
 | `dgm_osm_region.json` + `.bin`, `dom_osm_region.json` + `.bin` | DGM1/DOM1 for the **whole OSM data region** (3443×2080 cells @ 1 m, origin 386610/5813713, covering the OSM bbox incl. S Schöneberg + Innsbrucker Platz, `tools/fetch_height_region.py`), 100% tile coverage — the viewer renders from these region grids |
-| `dgm_canyon_osm_region.*`, `protected_mask_osm_region.*`, `vegetation_mask_osm_region.*`, `dom_tophat_mask_osm_region.*`, `dom_object_mask_osm_region.*`, `dom_cnn_height_osm_region.*`, `dom_train_target_osm_region.*` | the **whole filter/CNN pipeline run on the region grids** (tools called with the `region` arg): canyon-filled DGM, protected/vegetation/top-hat/learned masks, CNN filtered-DOM grid and training-target grid, all region-sized — so the filtered DOM (not the raw DGM) drives elevations over the whole scene |
-| `dgm_canyon_friedenauer_bruecke.*`, `protected_mask.*`, `vegetation_mask.*`, `dom_tophat_mask.*`, `dom_object_mask.*`, `dom_cnn_height.*`, `dom_train_target.*` | same pipeline on the 600×600 bridge window (kept for the offline tests/stress checks) |
+| `dgm_canyon_osm_region.*`, `protected_mask_osm_region.*`, `vegetation_mask_osm_region.*`, `dom_object_mask_osm_region.*`, `dom_cnn_height_osm_region.*`, `dom_train_target_osm_region.*` | the **whole filter/CNN pipeline run on the region grids** (tools called with the `region` arg): canyon-filled DGM, protected/vegetation/learned masks, CNN filtered-DOM grid and training-target grid, all region-sized — so the filtered DOM (not the raw DGM) drives elevations over the whole scene |
+| `dgm_canyon_friedenauer_bruecke.*`, `protected_mask.*`, `vegetation_mask.*`, `dom_object_mask.*`, `dom_cnn_height.*`, `dom_train_target.*` | same pipeline on the 600×600 bridge window (kept for the offline tests/stress checks) |
 | `raw/` | Unfiltered OSM bbox XML, filtered OSM XML, Atom feed snapshots (provenance) |
 
 Sources and licenses:
@@ -107,8 +107,8 @@ python3 tools/fetch_height_region.py  # same tiles, whole OSM region -> data/*_o
 python3 tools/harmonize_ground.py dgm_osm_region dgm_canyon_osm_region  # mask bridge areas + orthogonal-interp under-bridge fill -> data/dgm_canyon_osm_region_*
 python3 tools/extract_buildings.py    # raw bbox XML -> data/osm_buildings_*.geojson (incl. building:part)
 # filter/CNN pipeline: default = 600x600 window, "region" = whole OSM region (what the viewer loads)
-python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.py region \
-  && python3 tools/learn_dom_mask.py region && python3 tools/learn_cnn_height.py region
+python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py region \
+  && python3 tools/learn_cnn_height.py region
 ```
 
 ## DGM vs DOM
@@ -219,20 +219,7 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    YOLO11-seg on height-above-ground rasters — closest fit for 1 m DOM rasters),
    plus DeepDEM (DSM→DTM), OpenPointClass / IGN FRACTAL-Myria3D (point clouds).
    Our small tabular classifier was preferred: labels come from our own OSM
-   extract, it runs offline, and ships as a plain bitmap. Additionally the
-   **state-of-the-art raster method** is implemented in
-   `tools/learn_tophat_mask.py` (numpy+scipy+skimage): a multi-scale
-   **morphological top-hat by opening-by-reconstruction** on the DOM
-   (SE half-widths 2/4/6/8/10/12 m, 3 peeling passes; residual ≥ 2 m ⇒
-   object) — small bumps (lamps, masts, tree crowns, cars) are flagged, wide
-   flat surfaces (roads, decks, embankments) survive. Clearing afterwards:
-   bridges/`layer=1`/buildings fully, elevated road areas only in a 3 m **edge
-   band** (feature edges, e.g. way/1281760557, must survive — 0/4,565 edge cells
-   masked), 7 m buffers only around **ramp** lines, so narrow ramp ribbons stay
-   protected while objects on ground-level roads are caught (1,017/3,921
-   ground-road object cells; 24/6,643 interior object cells on elevated areas).
-   Ships as `data/dom_tophat_mask.bin` (85k cells) and is OR-ed with the other
-   two masks. The terrain radio has a **DOM top-hat** view (filtered field).
+   extract, it runs offline, and ships as a plain bitmap.
    **Goal & stress test.** The filtered DOM should look like *DGM + buildings +
    ramps/embankments/bridges* — i.e. DOM minus trees/lamps/masts (and cars), so
    in residential areas it looks as if you just added buildings. Verified on
@@ -387,18 +374,17 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    scene — so coincident polygons no longer z-fight/double at ground level. Bridge
    polygons are never dropped.
 7. **Viewer.** Static page (no build step), three.js vendored locally.
-   **Mouse controls = Google Earth style**: three.js `OrbitControls` with the
+   **Mouse controls**: three.js `OrbitControls` with the
    MapControls button mapping (`LEFT: PAN, RIGHT: ROTATE`,
    `screenSpacePanning = false`, `zoomToCursor = true`) — the wheel zooms at
    the cursor, left-drag pans in the ground plane, right-drag orbits around
    the point under the cursor (a raycast on right-button-down sets the orbit
    target); middle-drag dollies. Terrain radio: off /
-   DGM / DOM / **DOM filtered (CNN elevations)** / **DOM top-hat**
-   (SOTA morphological filter) / **CNN training target** — the filtered views
-   show the cleaned surface in height colors (filtered cells are filled with
-   the ground-level elevation, not black): `domf` is the region-wide CNN output
-   grid `data/dom_cnn_height_osm_region.bin` (DOM → CNN → filtered elevations,
-   see below), `domth` is the region-wide top-hat-filtered DOM, `domt` is the
+   DGM / DOM / **DOM filtered (CNN elevations)** / **CNN training target** —
+   the filtered views show the cleaned surface in height colors (filtered cells
+   are filled with the ground-level elevation, not black): `domf` is the
+   region-wide CNN output grid `data/dom_cnn_height_osm_region.bin`
+   (DOM → CNN → filtered elevations, see below), `domt` is the
    region-wide regression target grid `data/dom_train_target_osm_region.bin`
    (DGM + spike-cleaned DOM on protected surfaces).
    **Only potentially visible features are rendered** (`renderable()` in
@@ -407,8 +393,7 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    `rail`/`light_rail`/`tram`, skip `highway=service`, and skip `highway=footway`
    without a `footway=*` tag; feature meshes are additionally **frustum-culled**
    on camera moves (bounding-sphere test, throttled). The top dialog is a
-   collapsible `<details>` panel, **collapsed by default**; the 7.2 M-cell
-   top-hat grid is built lazily on first use so loading stays fast. OSM surfaces use an
+   collapsible `<details>` panel, **collapsed by default**. OSM surfaces use an
    **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
    fake "shadow") with a procedural **asphalt texture** (world-anchored UVs,
    4 m repeat, high-contrast noise, multiplied with the per-class vertex

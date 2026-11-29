@@ -355,7 +355,7 @@ class TestRegionGrids(unittest.TestCase):
         # the whole scene must run on the region-wide filtered DOM (masks + CNN),
         # not on the raw DGM outside the 600x600 window
         for name in ('protected_mask_osm_region', 'vegetation_mask_osm_region',
-                     'dom_object_mask_osm_region', 'dom_tophat_mask_osm_region',
+                     'dom_object_mask_osm_region',
                      'dom_cnn_height_osm_region', 'dom_train_target_osm_region'):
             self.assertIn(f'data/{name}', main_js, f'viewer must load the region-wide pipeline output {name}')
         self.assertNotIn('stamp(', main_js, 'viewer must not stamp window grids into the region any more')
@@ -383,14 +383,14 @@ class TestRegionGrids(unittest.TestCase):
 
 class TestRegionPipeline(unittest.TestCase):
     """Region-wide mask/CNN outputs (tools run with the 'region' arg):
-    protected/vegetation/top-hat/learned masks + CNN height + training target,
+    protected/vegetation/learned masks + CNN height + training target,
     all covering the full OSM region grid - the viewer renders from these."""
 
     @classmethod
     def setUpClass(cls):
         cls.dom_h = load_json('dom_osm_region.json')
         cls.names = ('protected_mask_osm_region', 'vegetation_mask_osm_region',
-                     'dom_tophat_mask_osm_region', 'dom_object_mask_osm_region')
+                     'dom_object_mask_osm_region')
 
     def test_region_masks_cover_region(self):
         n = self.dom_h['ncols'] * self.dom_h['nrows']

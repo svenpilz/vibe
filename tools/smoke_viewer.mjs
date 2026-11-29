@@ -38,8 +38,6 @@ const dgmS = makeSampler(dgmH, dgmVals), domS = makeSampler(domH, domVals);
 const domGrid = { header: domH, values: domVals };
 const learnedH = JSON.parse(readFileSync(join(repo, 'data/dom_object_mask_osm_region.json'), 'utf8'));
 const learnedMask = new Uint8Array(readFileSync(join(repo, 'data/dom_object_mask_osm_region.bin')).buffer);
-const tophatH = JSON.parse(readFileSync(join(repo, 'data/dom_tophat_mask_osm_region.json'), 'utf8'));
-const tophatMask = new Uint8Array(readFileSync(join(repo, 'data/dom_tophat_mask_osm_region.bin')).buffer);
 const protH = JSON.parse(readFileSync(join(repo, 'data/protected_mask_osm_region.json'), 'utf8'));
 const protMask = new Uint8Array(readFileSync(join(repo, 'data/protected_mask_osm_region.bin')).buffer);
 const protectedGrid = { header: protH, values: protMask };
@@ -48,10 +46,8 @@ const vegMask = new Uint8Array(readFileSync(join(repo, 'data/vegetation_mask_osm
 const vegGrid = { header: vegH, values: vegMask };
 const domMask = osm3d.buildDomMask(objs, domGrid, { header: domH, values: dgmVals }, protectedGrid, vegGrid);
 const maskFn = (e, n) => osm3d.maskAt(domMask, domH, e, n) || osm3d.maskAt(learnedMask, learnedH, e, n)
-  || osm3d.maskAt(tophatMask, tophatH, e, n)
   || (!osm3d.maskAt(protMask, protH, e, n) && domS(e, n) - dgmS(e, n) >= 2.0);
 const learnedCells = learnedMask.reduce((a, b) => a + b, 0);
-const tophatCells = tophatMask.reduce((a, b) => a + b, 0);
 const bridgePolys = osm3d.buildBridgePolys(osm);
 const deckMed = osm3d.deckMedians(domS, domGrid, bridgePolys, maskFn);
 const tgtH = JSON.parse(readFileSync(join(repo, 'data/dom_train_target_osm_region.json'), 'utf8'));
@@ -115,7 +111,6 @@ if (firstAreaF) {
   fail0.push('no area feature found for shared-vertex cache check');
 }
 if (learnedCells < 50000) fail0.push(`learned object mask suspiciously small: ${learnedCells}`);
-if (tophatCells < 10000) fail0.push(`top-hat mask suspiciously small: ${tophatCells}`);
 if (!(northPt[1] < -400)) fail0.push(`north must map to -z, got ${JSON.stringify(northPt)}`);
 if (!(eastPt[0] > 400)) fail0.push(`east must map to +x, got ${JSON.stringify(eastPt)}`);
 const maskedCells = domMask.reduce((a, b) => a + b, 0);

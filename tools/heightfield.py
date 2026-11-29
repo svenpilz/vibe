@@ -133,26 +133,15 @@ def vegetation_polys():
     return polys
 
 
-def load_tophat_mask(name='dom_tophat_mask'):
-    """Multi-scale morphological top-hat object mask (tools/learn_tophat_mask.py)."""
-    with open(os.path.join(DATA, name + '.json'), encoding='utf-8') as f:
-        header = json.load(f)
-    with open(os.path.join(DATA, name + '.bin'), 'rb') as f:
-        raw = f.read()
-    n = header['ncols'] * header['nrows']
-    assert len(raw) == n
-    return header, bytearray(struct.unpack(f'<{n}B', raw))
-
-
 TREE_CROWN_MAX_M = 14.0   # DOM-derived crown expansion radius cap around mapped trees
 CROWN_DIFF_M = 2.0        # DOM-DGM >= this counts as crown/vegetation cell
 RAMP_LINE_BUFFER_M = 7.0  # buffer around ramp lines that counts as protected surface
 
 
 def combined_dom_mask(dom_grid, objects, dgm_grid=None, osm=None,
-                      learned_name='dom_object_mask', tophat_name='dom_tophat_mask'):
+                      learned_name='dom_object_mask'):
     """Geometric lamp/tree mask (with DOM-derived crown expansion) OR learned
-    object mask OR top-hat object mask, PLUS object spikes standing ON protected
+    object mask, PLUS object spikes standing ON protected
     surfaces (lamps/trees on a deck or embankment, relative to the local surface
     median), PLUS the catch-all: every cell elevated >= STRUCT_DIFF above the
     DGM that is not on a protected surface (bridges, layer=1, elevated road
@@ -161,8 +150,7 @@ def combined_dom_mask(dom_grid, objects, dgm_grid=None, osm=None,
     structures, and on structures only their surface (no lamp/tree spikes)."""
     geom = build_dom_mask(dom_grid, objects, dgm_grid=dgm_grid, osm=osm)
     _, learned = load_learned_mask(learned_name)
-    _, tophat = load_tophat_mask(tophat_name)
-    combined = bytearray(a | b | c for a, b, c in zip(geom, learned, tophat))
+    combined = bytearray(a | b for a, b in zip(geom, learned))
     if dgm_grid is not None and osm is not None:
         h, domv = dom_grid
         _, dgmv = dgm_grid

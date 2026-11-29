@@ -173,11 +173,11 @@ def main():
         pred_s[valid_s], -OFFPROT_CLAMP_M, OFFPROT_CLAMP_M)
     heights[protected & valid] = cleaned[protected & valid]
     # off protected surfaces, cells the combined object mask flags (geom +
-    # learned + top-hat + catch-all spike >= 2 m above DGM) fall back to the
+    # learned + catch-all spike >= 2 m above DGM) fall back to the
     # DGM - the CNN only fills ground-level elevation where nothing is masked
     comb = np.frombuffer(bytes(hf.combined_dom_mask(
         (h_dom, dom.reshape(-1)), objects, (h_dgm, dgm.reshape(-1)), osm,
-        learned_name=f'dom_object_mask{sfx}', tophat_name=f'dom_tophat_mask{sfx}')),
+        learned_name=f'dom_object_mask{sfx}')),
         dtype=bool).reshape(nr, nc)
     offprot = valid & ~protected
     heights[offprot] = np.where(comb[offprot], dgm[offprot], heights[offprot])
