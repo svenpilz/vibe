@@ -155,6 +155,19 @@ class TestParametricModelFit(unittest.TestCase):
         self.assertGreaterEqual(checked, 5)
 
 
+class TestParametricViewerSmoke(unittest.TestCase):
+    """tools/smoke_parametric.mjs must build valid geometry for every primitive
+    of the shipped scene (regression: triangulateRing used to crash with
+    'undefined is not an object' on point-vs-index confusion)."""
+
+    def test_smoke_parametric(self):
+        import subprocess
+        r = subprocess.run(['node', os.path.join(REPO, 'tools', 'smoke_parametric.mjs')],
+                           capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('smoke_parametric OK', r.stdout)
+
+
 class TestParametricPages(unittest.TestCase):
     """Branch page layout: index.html redirects to the parametric viewer, the
     direct heightfield viewer is heightfield.html, cross-links resolve."""

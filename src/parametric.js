@@ -3,46 +3,18 @@
 // DGM base layer. No per-pixel elevation assignment: every mesh comes from a
 // fitted primitive (building prism, street/railway ribbon with height profile,
 // area/junction slab, bridge deck + piers).
+//
+// The geometry builders below are pure and exported, so tools/smoke_parametric.mjs
+// can run them over the real scene JSON in node; the browser bootstrap only runs
+// when document/window exist.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadGrid, loadJson, makeSampler, makeLut } from './grid.js';
 import { ORIGIN } from './osm3d.js';
 
-const splashEl = document.getElementById('splash');
-const splashMsgEl = document.getElementById('splashMsg');
-const readoutEl = document.getElementById('readout');
-const setSplash = (msg) => { if (splashMsgEl) splashMsgEl.textContent = msg; };
-
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-document.getElementById('app').appendChild(renderer.domElement);
-
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xdfe4ea);
-const camera = new THREE.PerspectiveCamera(55, window.innerWidth, window.innerHeight, 0.1, 9000);
-camera.position.set(-150, 95, -215);
-
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 48, 0);
-controls.enableDamping = true;
-controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
-controls.screenSpacePanning = false;
-controls.zoomToCursor = true;
-
-scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-sun.position.set(-300, 500, 200);
-scene.add(sun);
-
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+const isBrowser = typeof document !== 'undefined' && typeof window !== 'undefined';
 
 const RIBBON_LIFT = 0.06;   // keep ribbons/slabs just above the terrain to avoid z-fighting
-const groups = { terrain: null, buildings: null, streets: null, railways: null, areas: null, bridges: null };
 
 const CLS_COLORS = {
   motorway: 0x707a86, trunk: 0x7d7a86, primary: 0x8f8a7a, secondary: 0x9a9484,
@@ -59,7 +31,7 @@ function colorFor(prim) {
   return CLS_COLORS[prim.cls] ?? CLS_COLORS.default;
 }
 
-function buildTerrainMesh(grid, lut) {
+export function buildTerrainMesh(grid, lut, origin) {
   const h = grid.header;
   const vals = grid.values;
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
@@ -76,9 +48,9 @@ function buildTerrainMesh(grid, lut) {
       const e = h.origin_x + (col + 0.5) * cs;
       const n = h.origin_y + (row + 0.5) * cs;
       const v = vals[i];
-      positions[si * 3] = e - ORIGIN[0];
+      positions[si * 3] = e - origin[0];
       positions[si * 3 + 1] = v === h.nodata ? 0 : v;
-      positions[si * 3 + 2] = ORIGIN[1] - n;
+      positions[si * 3 + 2] = origin[1] - n;
       let c = [0.35, 0.38, 0.42];
       if (lut && v !== h.nodata) {
         const cc = lut(v);
@@ -98,13 +70,12 @@ function buildTerrainMesh(grid, lut) {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setIndex(index);
   geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({
-    vertexColors: true, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2,
-  }));
+  return geo;
 }
 
 // ear-clipping triangulation of a simple ring [[x,z],...] (scene coords)
-function triangulateRing(ring) {
+export function triangulateRing(ring) {
+  if (!ring || ring.length === 0) return [];
   const pts = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
     ? ring.slice(0, -1) : ring.slice();
   const n = pts.length;
@@ -120,8 +91,12 @@ function triangulateRing(ring) {
     const cax = pts[c][0] - pts[a][0], cay = pts[c][1] - pts[a][1];
     return bax * cay - bay * cax;
   };
+  const crossPt = (a, b, p) => {
+    const bax = pts[b][0] - pts[a][0], bay = pts[b][1] - pts[a][1];
+    return bax * (p[1] - pts[a][1]) - bay * (p[0] - pts[a][0]);
+  };
   const inside = (a, b, c, p) => {
-    const d1 = cross(a, b, p), d2 = cross(b, c, p), d3 = cross(c, a, p);
+    const d1 = crossPt(a, b, p), d2 = crossPt(b, c, p), d3 = crossPt(c, a, p);
     const neg = d1 < 0 || d2 < 0 || d3 < 0;
     const pos = d1 > 0 || d2 > 0 || d3 > 0;
     return !(neg && pos);
@@ -151,7 +126,7 @@ function triangulateRing(ring) {
   return out;
 }
 
-function slabGeometry(rings, height, dgmSample) {
+export function slabGeometry(rings, height, dgmSample) {
   // flat slab at `height` over each ring, plus a skirt down to the DGM where elevated
   const pos = [];
   const index = [];
@@ -180,7 +155,7 @@ function slabGeometry(rings, height, dgmSample) {
   return geo;
 }
 
-function ribbonGeometry(line, heights, width) {
+export function ribbonGeometry(line, heights, width) {
   const n = line.length;
   const pos = new Float32Array(n * 2 * 3);
   const index = [];
@@ -208,7 +183,7 @@ function ribbonGeometry(line, heights, width) {
   return geo;
 }
 
-function buildingGeometry(ring, base, roof) {
+export function buildingGeometry(ring, base, roof) {
   // prism: top ring at roof, bottom ring at base, side walls
   const r = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
     ? ring.slice(0, -1) : ring.slice();
@@ -230,17 +205,11 @@ function buildingGeometry(ring, base, roof) {
   return geo;
 }
 
-function bridgeGeometry(prim, dgmSample) {
-  const ring = prim.ring;
-  const deck = prim.deck;
-  const meshes = [];
-  const slab = slabGeometry([ring], deck, dgmSample);
-  meshes.push(new THREE.Mesh(slab, new THREE.MeshLambertMaterial({ color: 0x8a8f98 })));
+function bridgeMeshes(prim, dgmSample, lambert) {
+  const meshes = [new THREE.Mesh(slabGeometry([prim.ring], prim.deck, dgmSample), lambert(0x8a8f98))];
   for (const [x, z, ground] of prim.piers || []) {
-    const h = Math.max(0.5, deck - ground);
-    const box = new THREE.Mesh(
-      new THREE.BoxGeometry(1.4, h, 1.4),
-      new THREE.MeshLambertMaterial({ color: 0x777d88 }));
+    const h = Math.max(0.5, prim.deck - ground);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1.4, h, 1.4), lambert(0x777d88));
     box.position.set(x, ground + h / 2, z);
     meshes.push(box);
   }
@@ -248,6 +217,11 @@ function bridgeGeometry(prim, dgmSample) {
 }
 
 async function main() {
+  const splashEl = document.getElementById('splash');
+  const splashMsgEl = document.getElementById('splashMsg');
+  const readoutEl = document.getElementById('readout');
+  const setSplash = (msg) => { if (splashMsgEl) splashMsgEl.textContent = msg; };
+
   setSplash('loading parametric scene…');
   const [sceneJson, dgmGrid, lutJson] = await Promise.all([
     loadJson('data/parametric_scene.json'),
@@ -258,34 +232,31 @@ async function main() {
   const dgmS = makeSampler(dgmGrid);
   const dgmSample = (x, z) => dgmS(x + ORIGIN[0], ORIGIN[1] - z);
 
+  const groups = { terrain: null, buildings: null, streets: null, railways: null, areas: null, bridges: null };
   setSplash('building terrain (DGM base layer)…');
   await new Promise((r) => setTimeout(r, 30));
-  groups.terrain = buildTerrainMesh(dgmGrid, lut);
+  groups.terrain = new THREE.Mesh(buildTerrainMesh(dgmGrid, lut, ORIGIN),
+    new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
   scene.add(groups.terrain);
 
   const lambert = (color) => new THREE.MeshLambertMaterial({ color });
   let counts = {};
   setSplash(`building ${sceneJson.primitives.length} primitives…`);
   for (const prim of sceneJson.primitives) {
-    let meshes = [];
     if (prim.type === 'building') {
-      meshes = [new THREE.Mesh(buildingGeometry(prim.ring, prim.base, prim.roof),
-        lambert(prim.fallback ? 0xb9a88f : 0xc9c2b4))];
       if (!groups.buildings) { groups.buildings = new THREE.Group(); scene.add(groups.buildings); }
-      groups.buildings.add(...meshes);
+      groups.buildings.add(new THREE.Mesh(buildingGeometry(prim.ring, prim.base, prim.roof),
+        lambert(prim.fallback ? 0xb9a88f : 0xc9c2b4)));
     } else if (prim.type === 'street' || prim.type === 'railway') {
-      meshes = [new THREE.Mesh(ribbonGeometry(prim.line, prim.heights, prim.width), lambert(colorFor(prim)))];
       const g = prim.type === 'railway' ? 'railways' : 'streets';
       if (!groups[g]) { groups[g] = new THREE.Group(); scene.add(groups[g]); }
-      groups[g].add(...meshes);
+      groups[g].add(new THREE.Mesh(ribbonGeometry(prim.line, prim.heights, prim.width), lambert(colorFor(prim))));
     } else if (prim.type === 'area' || prim.type === 'junction') {
-      meshes = [new THREE.Mesh(slabGeometry(prim.rings, prim.height, dgmSample), lambert(colorFor(prim)))];
       if (!groups.areas) { groups.areas = new THREE.Group(); scene.add(groups.areas); }
-      groups.areas.add(...meshes);
+      groups.areas.add(new THREE.Mesh(slabGeometry(prim.rings, prim.height, dgmSample), lambert(colorFor(prim))));
     } else if (prim.type === 'bridge') {
-      meshes = bridgeGeometry(prim, dgmSample);
       if (!groups.bridges) { groups.bridges = new THREE.Group(); scene.add(groups.bridges); }
-      groups.bridges.add(...meshes);
+      groups.bridges.add(...bridgeMeshes(prim, dgmSample, lambert));
     }
     counts[prim.type + ':' + (prim.kind || '')] = (counts[prim.type + ':' + (prim.kind || '')] || 0) + 1;
   }
@@ -319,7 +290,43 @@ async function main() {
   });
 }
 
-main().catch((e) => {
-  setSplash('error: ' + e.message);
-  console.error(e);
-});
+let renderer = null;
+let scene = null;
+let camera = null;
+let controls = null;
+
+if (isBrowser) {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  document.getElementById('app').appendChild(renderer.domElement);
+
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xdfe4ea);
+  camera = new THREE.PerspectiveCamera(55, window.innerWidth, window.innerHeight, 0.1, 9000);
+  camera.position.set(-150, 95, -215);
+
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, 48, 0);
+  controls.enableDamping = true;
+  controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+  controls.screenSpacePanning = false;
+  controls.zoomToCursor = true;
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(-300, 500, 200);
+  scene.add(sun);
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  main().catch((e) => {
+    const el = document.getElementById('splashMsg');
+    if (el) el.textContent = 'error: ' + e.message;
+    console.error(e);
+  });
+}
