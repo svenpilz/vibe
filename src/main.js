@@ -74,6 +74,7 @@ const keys = new Set();
 const helpEl = document.getElementById('help');
 
 function updateHelp() {
+  if (!helpEl) return;
   helpEl.textContent = carMode
     ? 'Drive: W/S or \u2191/\u2193 throttle & brake \u00b7 A/D or \u2190/\u2192 steer \u00b7 Space handbrake \u00b7 wheel camera distance \u00b7 C or Esc mouse controls'
     : 'Controls: left-drag pan \u00b7 right-drag rotate around cursor \u00b7 wheel zoom at cursor \u00b7 C drive the car';
@@ -401,29 +402,35 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
 });
 
 function wireUi() {
+  // null-safe: a stale cached index.html must not break loading (missing
+  // elements are simply skipped, keyboard shortcuts still work)
   document.querySelectorAll('input[name="terrain"]').forEach((r) => {
     r.addEventListener('change', () => {
       state.terrain = r.value;
       refreshTerrain(); // OSM geometry does not depend on the terrain view
     });
   });
-  document.getElementById('heightColors').addEventListener('change', (ev) => {
+  const onChange = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', fn);
+  };
+  onChange('heightColors', (ev) => {
     state.heightColors = ev.target.checked;
     refreshTerrain();
   });
-  document.getElementById('showLines').addEventListener('change', (ev) => {
+  onChange('showLines', (ev) => {
     state.showLines = ev.target.checked;
     rebuildOsm();
   });
-  document.getElementById('showAreas').addEventListener('change', (ev) => {
+  onChange('showAreas', (ev) => {
     state.showAreas = ev.target.checked;
     rebuildOsm();
   });
-  document.getElementById('showGround').addEventListener('change', (ev) => {
+  onChange('showGround', (ev) => {
     state.showGround = ev.target.checked;
     refreshTerrain();
   });
-  document.getElementById('driveMode').addEventListener('change', (ev) => setCarMode(ev.target.checked));
+  onChange('driveMode', (ev) => setCarMode(ev.target.checked));
 }
 
 (async () => {
@@ -607,7 +614,7 @@ function wireUi() {
         }
         controls.target.set(carSim.x, carSim.y, carSim.z);
         scheduleVisibility();
-        readoutEl.textContent = `\u{1F697} ${Math.abs(carSim.speed * 3.6).toFixed(0)} km/h | E ${(carSim.x + ORIGIN[0]).toFixed(1)} N ${(ORIGIN[1] - carSim.z).toFixed(1)} | ${carSim.y.toFixed(2)} m`;
+        if (readoutEl) readoutEl.textContent = `\u{1F697} ${Math.abs(carSim.speed * 3.6).toFixed(0)} km/h | E ${(carSim.x + ORIGIN[0]).toFixed(1)} N ${(ORIGIN[1] - carSim.z).toFixed(1)} | ${carSim.y.toFixed(2)} m`;
       } else {
         controls.update();
       }

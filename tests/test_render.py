@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import unittest
 
@@ -855,6 +856,18 @@ class TestSampler(unittest.TestCase):
         r = subprocess.run(['node', os.path.join(REPO, 'tools', 'smoke_viewer.mjs')],
                            capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_html_ids_match_js(self):
+        # every id looked up via getElementById in the viewer JS must exist in
+        # index.html - a stale cached index.html must never null-crash main.js
+        with open(os.path.join(REPO, 'index.html'), encoding='utf-8') as f:
+            html = f.read()
+        ids = set(re.findall(r'id="([^"]+)"', html))
+        for js in ('main.js', 'car.js', 'osm3d.js', 'grid.js'):
+            with open(os.path.join(REPO, 'src', js), encoding='utf-8') as f:
+                src = f.read()
+            for el_id in re.findall(r"getElementById\('([^']+)'\)", src):
+                self.assertIn(el_id, ids, f'index.html is missing id="{el_id}" used by src/{js}')
 
 
 class TestDomRenderMatch(unittest.TestCase):
