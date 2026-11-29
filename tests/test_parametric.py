@@ -217,6 +217,7 @@ class TestParametricPages(unittest.TestCase):
     direct heightfield viewer is heightfield.html, cross-links resolve."""
 
     def test_pages(self):
+        import re
         with open(os.path.join(REPO, 'index.html'), encoding='utf-8') as f:
             idx = f.read()
         self.assertIn('url=./parametric.html', idx)
@@ -225,7 +226,16 @@ class TestParametricPages(unittest.TestCase):
         self.assertIn('src/parametric.js', par)
         self.assertIn('href="./heightfield.html"', par)
         with open(os.path.join(REPO, 'src', 'parametric.js'), encoding='utf-8') as f:
-            self.assertIn('data/parametric_scene.json', f.read())
+            pjs = f.read()
+        self.assertIn('data/parametric_scene.json', pjs)
+        # regression: PerspectiveCamera takes exactly (fov, aspect, near, far) - a
+        # 5-arg call silently became aspect=width, near=height, far=0.1 and the
+        # whole scene rendered as a degenerate sliver
+        m = re.search(r'new THREE\.PerspectiveCamera\(([^)]*)\)', pjs)
+        self.assertIsNotNone(m)
+        args = [a.strip() for a in m.group(1).split(',')]
+        self.assertEqual(len(args), 4, f'PerspectiveCamera must take 4 args, got {args}')
+        self.assertIn('/', args[1], 'aspect must be width/height')
         with open(os.path.join(REPO, 'heightfield.html'), encoding='utf-8') as f:
             hf_html = f.read()
         self.assertIn('href="./parametric.html"', hf_html)
@@ -234,7 +244,6 @@ class TestParametricPages(unittest.TestCase):
         self.assertIn('__BUILD_SHA__', par)
         self.assertIn('__BUILD_SHA__', hf_html)
         # every id used by parametric.js must exist in parametric.html
-        import re
         ids = set(re.findall(r'id="([^"]+)"', par))
         with open(os.path.join(REPO, 'src', 'parametric.js'), encoding='utf-8') as f:
             for el_id in re.findall(r"getElementById\('([^']+)'\)", f.read()):

@@ -309,7 +309,7 @@ if (isBrowser) {
 
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0xdfe4ea);
-  camera = new THREE.PerspectiveCamera(55, window.innerWidth, window.innerHeight, 0.1, 9000);
+  camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 9000);
   camera.position.set(-150, 95, -215);
 
   controls = new OrbitControls(camera, renderer.domElement);
@@ -330,7 +330,15 @@ if (isBrowser) {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  main().catch((e) => {
+  // debug/testing hook (used by tools/e2e_parametric.mjs to inspect the live scene)
+  window.__parametric = {
+    get scene() { return scene; },
+    get camera() { return camera; },
+    get renderer() { return renderer; },
+    ready: false,
+  };
+
+  main().then(() => { window.__parametric.ready = true; }).catch((e) => {
     const el = document.getElementById('splashMsg');
     if (el) el.textContent = 'error: ' + e.message;
     console.error(e);
