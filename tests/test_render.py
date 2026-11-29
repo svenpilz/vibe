@@ -393,6 +393,9 @@ class TestSampler(unittest.TestCase):
         self.assertIn('frustum', main_js, 'viewer must frustum-cull feature meshes')
         self.assertIn("controls.addEventListener('change', scheduleVisibility)", main_js,
                       'visibility must be re-evaluated on camera moves')
+        self.assertNotIn('clearTimeout(visTimer)', main_js,
+                         'visibility throttle must be a throttle, not a debounce - otherwise '
+                         'culling only updates after the camera stops moving')
 
     def test_dedupe_coincident_area_polygons(self):
         deduped = hf.dedupe_areas(self.osm)

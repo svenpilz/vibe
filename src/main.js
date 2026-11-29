@@ -74,8 +74,10 @@ function updateVisibility() {
   }
 }
 function scheduleVisibility() {
-  if (visTimer) clearTimeout(visTimer);
-  visTimer = setTimeout(updateVisibility, 120);
+  // throttle (not debounce): while the camera keeps moving, re-cull at most
+  // every 120 ms instead of only after movement stops
+  if (visTimer) return;
+  visTimer = setTimeout(() => { visTimer = null; updateVisibility(); }, 120);
 }
 
 const CLASS_COLORS = {
