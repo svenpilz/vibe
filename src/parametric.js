@@ -84,9 +84,11 @@ export function buildFeatureHeightGrid(primitives, h) {
   };
   for (const prim of primitives) {
     if (prim.type === 'area' || prim.type === 'junction') {
-      const hgt = (prim.heights ? Math.min(...prim.heights.flat()) : prim.height) - 0.15;
-      for (const ring of prim.rings) {
-        const pts = ring.map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]);
+      const perRing = prim.heights || null;
+      for (let ri = 0; ri < prim.rings.length; ri++) {
+        const pts = prim.rings[ri].map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]);
+        const rh = perRing ? perRing[ri] : null;
+        const hgt = (rh ? Math.min(...rh) : prim.height) - 0.15;
         const xs = pts.map((p) => p[0]);
         const ys = pts.map((p) => p[1]);
         const c0 = Math.max(0, Math.floor((Math.min(...xs) - h.origin_x) / cs));
@@ -97,7 +99,17 @@ export function buildFeatureHeightGrid(primitives, h) {
           const n = h.origin_y + (row + 0.5) * cs;
           for (let col = c0; col <= c1; col++) {
             const e = h.origin_x + (col + 0.5) * cs;
-            if (pointInPoly(e, n, pts)) mark(e, n, hgt);
+            if (!pointInPoly(e, n, pts)) continue;
+            if (!rh) { mark(e, n, hgt); continue; }
+            // draped area: clamp to the LOCAL ring height (nearest vertex), not
+            // the global minimum - otherwise the terrain under the whole slab
+            // is carved down to one constant (too deep) level
+            let best = 0, bd = Infinity;
+            for (let i = 0; i < pts.length; i++) {
+              const dd = (pts[i][0] - e) ** 2 + (pts[i][1] - n) ** 2;
+              if (dd < bd) { bd = dd; best = i; }
+            }
+            mark(e, n, rh[best] - 0.15);
           }
         }
       }
@@ -265,13 +277,33 @@ export function buildTerrainMesh(grid, lut, origin, canyonSampler = null, bridge
     }
     return false;
   };
+  // one 3x3 box-blur pass over the strided lattice: the rendered base layer is
+  // not bumpy at 1 m DGM noise scale (the fitter keeps using the raw DGM)
+  const smooth = new Float32Array(snc * snr);
+  for (let sr = 0; sr < snr; sr++) {
+    for (let sc = 0; sc < snc; sc++) {
+      let acc = 0, cnt = 0;
+      for (let dr = -1; dr <= 1; dr++) {
+        const row = sr * step + dr * step;
+        if (row < 0 || row >= nr) continue;
+        for (let dc = -1; dc <= 1; dc++) {
+          const col = sc * step + dc * step;
+          if (col < 0 || col >= nc) continue;
+          const v = vals[row * nc + col];
+          if (v === h.nodata) continue;
+          acc += v; cnt++;
+        }
+      }
+      smooth[sr * snc + sc] = cnt ? acc / cnt : vals[(sr * step) * nc + sc * step];
+    }
+  }
   for (let row = 0, sr = 0; row < nr; row += step, sr++) {
     for (let col = 0, sc = 0; col < nc; col += step, sc++) {
       const i = row * nc + col;
       const si = sr * snc + sc;
       const e = h.origin_x + (col + 0.5) * cs;
       const n = h.origin_y + (row + 0.5) * cs;
-      let v = underBridge(e, n) ? canyonSampler(e, n) : vals[i];
+      let v = underBridge(e, n) ? canyonSampler(e, n) : smooth[si];
       if (featH && featH[si] < v) v = featH[si];   // never above a feature slab/ribbon
       positions[si * 3] = e - origin[0];
       positions[si * 3 + 1] = v === h.nodata ? 0 : v;

@@ -2,10 +2,10 @@
  "mode": "region",
  "counts": {
   "bridge": 33,
-  "suppressed_line": 1239,
-  "marking": 471,
-  "street": 3484,
-  "kind:ground": 4907,
+  "suppressed_line": 1242,
+  "marking": 473,
+  "street": 3481,
+  "kind:ground": 4904,
   "railway": 282,
   "kind:viaduct": 13,
   "kind:bridge": 161,
@@ -423,6 +423,6 @@
   "roof_mad": 0.35
  },
  "under_bridge": {
-  "checked": 132
+  "checked": 135
  }
 }

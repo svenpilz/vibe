@@ -264,6 +264,34 @@ def densify(pts, step=2.0):
     return out
 
 
+def _densify_seg(a, b, ha, hb, out, ground_sample, tol, min_step):
+    """Recursively insert midpoints where the ground deviates from the straight
+    interpolation of the end heights - so a road ribbon follows the terrain
+    between (often sparse) OSM vertices instead of one flat height per segment."""
+    d = math.hypot(b[0] - a[0], b[1] - a[1])
+    if d <= min_step:
+        return
+    mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+    mh = ground_sample(mx, my)
+    if abs(mh - (ha + hb) / 2.0) > tol and d / 2.0 >= min_step:
+        _densify_seg(a, (mx, my), ha, mh, out, ground_sample, tol, min_step)
+        out.append((mx, my, mh))
+        _densify_seg((mx, my), b, mh, hb, out, ground_sample, tol, min_step)
+
+
+def densify_ground_line(pts, heights, ground_sample, tol=0.12, min_step=3.0):
+    """Densify a DGM-draped line; the original OSM vertices keep their heights
+    (shared-node continuity via vcache is preserved), only intermediate
+    samples are added."""
+    if len(pts) < 2:
+        return pts, heights
+    out = [(pts[0][0], pts[0][1], heights[0])]
+    for i in range(len(pts) - 1):
+        _densify_seg(pts[i], pts[i + 1], heights[i], heights[i + 1], out, ground_sample, tol, min_step)
+        out.append((pts[i + 1][0], pts[i + 1][1], heights[i + 1]))
+    return [(p[0], p[1]) for p in out], [p[2] for p in out]
+
+
 def fit_line(pts, props, dgm, dom, canyon, bindex, decks, obj_mask, vcache=None):
     """Classify one OSM line and fit its height profile. Elevated kinds
     (bridge/ramp/viaduct) go through vcache keyed by the true vertex position,
@@ -708,6 +736,11 @@ def build_scene(mode='region'):
         if res is None:
             continue
         kind, heights, info = res
+        if kind in ('ground', 'under'):
+            # multiple height samples per road: drape along the DGM between the
+            # (sparse) OSM vertices, not one flat height per segment
+            gs = lambda e, n: sample(canyon, e, n) if bindex.contains(e, n, 0.0) else sample(dgm, e, n)
+            pts, heights = densify_ground_line(pts, heights, gs)
         is_rail = bool(props.get('railway'))
         cls = props.get('highway') or props.get('railway')
         width = RAILWAY_WIDTH_M.get(cls, 3.0) if is_rail else road_width(props)

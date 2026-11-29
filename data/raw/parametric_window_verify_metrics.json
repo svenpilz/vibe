@@ -40,26 +40,26 @@
   },
   "road_line": {
    "ref_px": 22082,
-   "model_px": 22092,
-   "intersection": 22065,
-   "union": 22109,
-   "precision": 0.9988,
-   "recall": 0.9992,
-   "iou": 0.998
+   "model_px": 22209,
+   "intersection": 21956,
+   "union": 22335,
+   "precision": 0.9886,
+   "recall": 0.9943,
+   "iou": 0.983
   },
   "railway": {
    "ref_px": 4852,
-   "model_px": 4852,
-   "intersection": 4850,
-   "union": 4854,
-   "precision": 0.9996,
-   "recall": 0.9996,
-   "iou": 0.9992
+   "model_px": 4850,
+   "intersection": 4845,
+   "union": 4857,
+   "precision": 0.999,
+   "recall": 0.9986,
+   "iou": 0.9975
   },
   "overall": {
-   "intersection": 180363,
-   "union": 180723,
-   "iou": 0.998
+   "intersection": 180339,
+   "union": 180726,
+   "iou": 0.9979
   }
  },
  "vertical": {
