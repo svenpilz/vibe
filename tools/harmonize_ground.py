@@ -5,7 +5,9 @@ deck). Neither a Laplace (harmonic) fill nor the bridge polygon's own axis is
 ideal: harmonic fills create dunes, and the bridge direction is only an
 approximation of the cut it spans. Instead, for each bridge polygon this is a 2D problem: MASK the bridge area
 in the elevation field (the raw DGM there carries dune artifacts) and
-interpolate the hole ORTHOGONAL to the representative tangent of the cut. The bridge
+interpolate the hole ALONG the motorway/cut direction (the covered-features tangent or
+its perpendicular, whichever has the lower banks at the hole ends = the cut floor, not
+the deck): the stencil is 1D, in that direction. The bridge
 polygon ONLY defines the mask that needs to be filled; the orientation comes from
 ALL rails/highways COVERED by the bridge (line points inside the polygon, any layer)
 - the features in the cut define the cut direction, not the bridge. The tangent is
@@ -18,8 +20,8 @@ valid boundary value; for the remaining (non-connected) rim, the bank value is t
 (minimum) within an EPS = 6 m advance window beyond the hole edge ALONG the integration
 direction, so cells aligned with the bridge edge (dune artifacts) are skipped without
 overshooting sloped rims (which would recreate a dune under the bridge). Per 1 m bin
-across the bridge, occluded cells are linearly interpolated along the orthogonal axis between the
-valid non-occluded cells (np.interp uses only the nearest bank cells per side,
+along the cut tangent, occluded cells are linearly interpolated along the tangent axis between
+the valid non-occluded cells (np.interp uses only the nearest bank cells per side,
 so distant low ground like the canal ~1.3 km away cannot cut a trench), then a
 diffusion inside the mask only (rim fixed) smooths the fill along the bin axis.
 Result: the ground under the bridge is the smooth continuation of the terrain
@@ -124,12 +126,14 @@ def fill_poly(g, h, poly, osm, axis=None, ramp_polys=None):
     """Fill the cells inside one bridge polygon from the surrounding valid DGM.
 
     2D problem: the bridge area is MASKED in the elevation field (the raw DGM
-    there carries dune artifacts) and the hole is interpolated ORTHOGONAL to the
-    bridge's average tangent (PCA axis of the polygon): per 1 m bin across,
-    linear interpolation along the axis between the valid non-occluded cells
-    (np.interp uses only the nearest bank cells on each side, so distant low
-    ground like the canal ~1.3 km away cannot cut a trench), then a diffusion
-    inside the mask only (rim fixed) smooths the fill along the bin axis too.
+    there carries dune artifacts) and the hole is interpolated ALONG the
+    representative tangent of the covered cut features (the motorway/tracks under
+    the bridge): the stencil is mostly 1D, in the tangent direction - per 1 m
+    bin across the motorway, linear interpolation along the tangent between the
+    valid non-occluded cells of the same bin (np.interp uses only the nearest
+    bank cells on each side, so distant low ground like the canal ~1.3 km away
+    cannot cut a trench), then a diffusion inside the mask only (rim fixed)
+    smooths the fill across the bins too.
     Returns (occ, filled)."""
     nr, nc, cs = h['nrows'], h['ncols'], h['cellsize']
     nodata = h['nodata']
@@ -138,12 +142,9 @@ def fill_poly(g, h, poly, osm, axis=None, ramp_polys=None):
     cov = np.cov((pts - c).T)
     evals, evecs = np.linalg.eigh(cov)
     pca = evecs[:, int(np.argmax(evals))]
-    a = bridge_tangent(poly, osm, pca)  # representative tangent of the covered cut features
-    if axis is None:
-        axis = np.array([-a[1], a[0]])       # orthogonal to the bridge tangent
-    axis = np.asarray(axis, dtype=np.float64)
-    axis = axis / np.linalg.norm(axis)
-    perp = np.array([-axis[1], axis[0]])     # bin axis (across the integration direction)
+    a = bridge_tangent(poly, osm, pca)  # representative tangent of the covered features
+    # (if axis is None, it is chosen below as the motorway/cut direction: the
+    # covered tangent or its perpendicular with the lower banks next to the hole)
     xs = pts[:, 0]
     ys = pts[:, 1]
     # local sub-window around the polygon (banks only needed nearby; keeps the
@@ -168,11 +169,36 @@ def fill_poly(g, h, poly, osm, axis=None, ramp_polys=None):
     occ[r0:r1, c0:c1] = mask
     if not mask.any():
         return occ, g.copy()
+    gsub = g[r0:r1, c0:c1]
+    valid = gsub != nodata
+    if axis is None:
+        # choose the integration axis = motorway/cut direction: the covered
+        # tangent or its perpendicular, whichever has the LOWER bank median next
+        # to the hole (the cut floor, not the deck/ramp at the bridge ends)
+        def bank_median(axis_c):
+            # banks the interpolation along axis_c would actually use: cells just
+            # beyond the hole's s-extent, within the hole's w-extent (a ring at
+            # the hole ends along axis_c, not the side rims)
+            perp_c = np.array([-axis_c[1], axis_c[0]])
+            s_all = (ee - c[0]) * axis_c[0] + (nn - c[1]) * axis_c[1]
+            w_all = (ee - c[0]) * perp_c[0] + (nn - c[1]) * perp_c[1]
+            sv = s_all[mask]
+            wv = w_all[mask]
+            if sv.size == 0:
+                return np.inf
+            lo, hi = sv.min(), sv.max()
+            wlo, whi = wv.min(), wv.max()
+            bsel = (valid & ~mask) & (w_all >= wlo) & (w_all <= whi) \
+                & (((s_all >= lo - 30) & (s_all < lo)) | ((s_all > hi) & (s_all <= hi + 30)))
+            return float(np.median(gsub[bsel])) if bsel.any() else np.inf
+        perp_a = np.array([-a[1], a[0]])
+        axis = a if bank_median(a) <= bank_median(perp_a) else perp_a
+    axis = np.asarray(axis, dtype=np.float64)
+    axis = axis / np.linalg.norm(axis)
+    perp = np.array([-axis[1], axis[0]])     # bin axis (across the motorway)
     s = (ee - c[0]) * axis[0] + (nn - c[1]) * axis[1]      # integration direction
     w = (ee - c[0]) * perp[0] + (nn - c[1]) * perp[1]      # bin axis (across)
     wbin = np.round(w).astype(np.int64)
-    gsub = g[r0:r1, c0:c1]
-    valid = gsub != nodata
     bank = valid & ~mask
     from scipy.ndimage import uniform_filter
     # ramp cells (OSM ramp areas touching the bridge): where the hole edge meets
@@ -194,8 +220,8 @@ def fill_poly(g, h, poly, osm, axis=None, ramp_polys=None):
     for r, c in np.argwhere(mask):
         occ_by_bin.setdefault(int(wbin[r, c]), []).append((r, c))
     all_bank = np.array(sorted((p[0], p[1]) for p in (q for cells in bank_by_bin.values() for q in cells))) if bank.any() else None
-    TWIN = 2  # +/- bins along the cross axis: bank cells from a 5 m window smooth
-              # the fill along the bridge too (no per-bin steps)
+    TWIN = 0  # strictly 1D stencil: banks only from the same cross-bin (no heights
+              # from next to the motorway); the in-hole diffusion smooths across bins
     EPS = 6.0  # default: advance up to this far along the integration direction past
                # the hole edge and hit the GROUND (minimum) value in that advance
                # window - skips edge-aligned artifact spikes without overshooting
@@ -298,7 +324,7 @@ def main():
         touching = [rp for rp in ramp_polys
                     if any(hf.point_in_poly(x, y, poly) for x, y in rp)
                     or min(hf.dist_to_poly_edges(x, y, poly) for x, y in rp) <= hf.TOUCH_RADIUS]
-        # interpolation direction = orthogonal to the representative tangent of the
+        # interpolation direction = ALONG the representative tangent of the
         # covered cut features (2D problem: the bridge polygon is the mask, the hole
         # is interpolated across it)
         occ, filled = fill_poly(g, h, poly, osm, ramp_polys=touching)
@@ -322,7 +348,7 @@ def main():
                 bjump = max(bjump, abs(u[r, c] - g[rr, cc]))
     diff = u[hole] - g[hole]
     metrics = {
-        'method': 'mask bridge area (polygon + BRIDGE_BUFFER; the bridge ONLY defines the mask) + interpolate orthogonal to the representative tangent of all rails/highways covered by the bridge polygon (length-weighted mean of per-line covered directions; fallback: extreme covered points on the PCA axis, then PCA); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (banks from +/-2 bins); bank values default to the ground (minimum) within an EPS=6 m advance window beyond the hole edge along the integration axis (skips edge-aligned artifact cells without overshooting sloped rims) unless the edge touches a ramp area, where the value on the bridge boundary is used so the ramp stays connected; then 60x in-hole 3x3 diffusion with the rim fixed',
+        'method': 'mask bridge area (polygon + BRIDGE_BUFFER; the bridge ONLY defines the mask) + interpolate ALONG the motorway/cut direction: the representative tangent of all rails/highways covered by the bridge polygon (length-weighted mean of per-line covered directions; fallback: extreme covered points on the PCA axis, then PCA) OR its perpendicular, whichever has the lower bank median at the hole ends (the cut floor, not the deck/ramp); the stencil is strictly 1D along that axis (TWIN=0): per 1 m cross-bin, occluded cells linearly interpolated along the axis between valid non-occluded cells of the same bin; bank values default to the ground (minimum) within an EPS=6 m advance window beyond the hole edge along the integration axis (skips edge-aligned artifact cells without overshooting sloped rims) unless the edge touches a ramp area, where the value on the bridge boundary is used so the ramp stays connected; then 60x in-hole 3x3 diffusion with the rim fixed',
         'hole_cells': int(hole.sum()),
         'max_adjacent_jump_inside_hole_m': round(jumps[-1], 4) if jumps else 0.0,
         'p99_adjacent_jump_inside_hole_m': round(jumps[int(0.99 * (len(jumps) - 1))], 4) if jumps else 0.0,
@@ -337,7 +363,7 @@ def main():
     with open(base + '.bin', 'wb') as f:
         f.write(u.astype('<f4').tobytes())
     header = {k: h[k] for k in ('label', 'crs', 'origin_x', 'origin_y', 'cellsize', 'ncols', 'nrows', 'nodata', 'value_convention', 'source_tiles', 'source_feed', 'license') if k in h}
-    header['label'] = header.get('label', '') + ' - bridge areas masked, hole interpolated orthogonal to the bridge tangent'
+    header['label'] = header.get('label', '') + ' - bridge areas masked, hole interpolated along the covered-features (motorway) tangent'
     header.update(metrics)
     with open(base + '.json', 'w', encoding='utf-8') as f:
         json.dump(header, f, ensure_ascii=False, indent=2)

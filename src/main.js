@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadGrid, loadJson, loadU8, makeSampler, makeLut } from './grid.js';
 import {
   ORIGIN, projectRing, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
+  buildFeatureHeightGrid,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
   buildGroundMesh, buildBuildingGeometry, rasterizePolysMask,
   polygonCentroid, ringsOf, renderable, roofHeightWithFallback, pointInPoly, inBridgeMask,
@@ -55,6 +56,7 @@ let geomMaskGrid = null;
 let learnedMaskGrid = null;
 let tophatMaskGrid = null;
 let domthBuilder = null;
+let assignOptsFn = null;
 
 // frustum culling: only render what is potentially visible. A uniform-grid
 // spatial index (mesh bounding spheres bucketed into 250 m cells) limits the
@@ -252,19 +254,8 @@ function rebuildOsm() {
     if (isLine && !state.showLines) continue;
     if (!isArea && !isLine) continue;
     try {
-      const opts = {
-        colorFor: colorFor(p),
-        // area medians skip object cells AND cells under bridge footprints (the
-        // DOM there is the deck, not the area's own surface)
-        areaMedian: (poly) => areaInsetDomMedian(samplers.dom, grids.dom, poly, 2.0,
-          (e, n) => maskFn(e, n) || inBridgeMask(e - ORIGIN[0], ORIGIN[1] - n, bridgePolys)),
-        bridgePolys,
-        dgmAt: (e, n) => samplers.dgm(e, n),
-        domAt: (e, n) => samplers.dom(e, n),
-        domGrid: grids.dom,
-        maskFn,
-        domWindowMedianAt: (e, n) => domWindowMedian(samplers.dom, e, n, 2, maskFn),
-      };
+      const opts = assignOptsFn();
+      opts.colorFor = colorFor(p);
       const geos = isArea ? buildPolygonGeometry(f, assign, opts) : buildLineGeometry(f, assign, opts);
       if (!geos) continue;
       for (const g of geos) {
@@ -429,6 +420,22 @@ function wireUi() {
     luts.domt = luts.dom;
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
     assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmH);
+    assignOptsFn = () => ({
+      colorFor,
+      // area medians skip object cells AND cells under bridge footprints (the
+      // DOM there is the deck, not the area's own surface)
+      areaMedian: (poly) => areaInsetDomMedian(samplers.dom, grids.dom, poly, 2.0,
+        (e, n) => maskFn(e, n) || inBridgeMask(e - ORIGIN[0], ORIGIN[1] - n, bridgePolys)),
+      bridgePolys,
+      dgmAt: (e, n) => samplers.dgm(e, n),
+      domAt: (e, n) => samplers.dom(e, n),
+      domGrid: grids.dom,
+      maskFn,
+      domWindowMedianAt: (e, n) => domWindowMedian(samplers.dom, e, n, 2, maskFn),
+    });
+    // per-cell minimum rendered feature height: the ground layer is clamped below
+    // every feature, so roads/rails in a cutting are never covered by ground
+    const featH = buildFeatureHeightGrid(dom.header, renderFeatures, assign, assignOptsFn());
     // virtual placeholder ground (grass) with building holes; base = canyon-filled
     // DGM (bridge hole filled along the cut centerline, so no DGM artifacts under
     // the bridge) in min() with the filtered DOM + 3x3 min filter, always >=
@@ -451,7 +458,7 @@ function wireUi() {
     const bldRings = renderFeats.map(([, ring]) => ring);
     const bmask = rasterizePolysMask(dom.header, bldRings);
     groundMesh = new THREE.Mesh(
-      buildGroundMesh(grids.domf, bmask),  // ground layer from the DOM-filtered grid; grids.domf is canyon-filled under bridges
+      buildGroundMesh(grids.domf, bmask, featH),  // ground layer from the DOM-filtered grid; grids.domf is canyon-filled under bridges; featH clamps it below every feature
       new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     );
     groundMesh.renderOrder = 1;

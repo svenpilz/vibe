@@ -86,7 +86,7 @@ hover readout lets you compare DGM/DOM per point.
 | `osm_buildings_friedenauer_bruecke.geojson` | 4742 OSM building polygons from the raw bbox XML (`tools/extract_buildings.py`): plain `building` ways **plus 478 `building:part` ways** spatially linked to their parent building (136 parents marked `has_parts`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights; buildings with parts render as one prism per part |
 | `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
-| `dgm_canyon_friedenauer_bruecke.json` + `.bin` | DGM1 with the bridge-occluded hole masked and interpolated orthogonal to the bridge tangent (`tools/harmonize_ground.py`; the raw DGM has dune artifacts under bridges) — used for the ground layer and under-bridge features |
+| `dgm_canyon_friedenauer_bruecke.json` + `.bin` | DGM1 with the bridge-occluded hole masked and interpolated along the covered-features (motorway) tangent (`tools/harmonize_ground.py`; the raw DGM has dune artifacts under bridges) — used for the ground layer and under-bridge features |
 | `dgm_osm_region.json` + `.bin`, `dom_osm_region.json` + `.bin` | DGM1/DOM1 for the **whole OSM data region** (3443×2080 cells @ 1 m, origin 386610/5813713, covering the OSM bbox incl. S Schöneberg + Innsbrucker Platz, `tools/fetch_height_region.py`), 100% tile coverage — the viewer renders from these region grids |
 | `dgm_canyon_osm_region.*`, `protected_mask_osm_region.*`, `vegetation_mask_osm_region.*`, `dom_tophat_mask_osm_region.*`, `dom_object_mask_osm_region.*`, `dom_cnn_height_osm_region.*`, `dom_train_target_osm_region.*` | the **whole filter/CNN pipeline run on the region grids** (tools called with the `region` arg): canyon-filled DGM, protected/vegetation/top-hat/learned masks, CNN filtered-DOM grid and training-target grid, all region-sized — so the filtered DOM (not the raw DGM) drives elevations over the whole scene |
 | `dgm_canyon_friedenauer_bruecke.*`, `protected_mask.*`, `vegetation_mask.*`, `dom_tophat_mask.*`, `dom_object_mask.*`, `dom_cnn_height.*`, `dom_train_target.*` | same pipeline on the 600×600 bridge window (kept for the offline tests/stress checks) |
@@ -324,14 +324,14 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    is masked** in the elevation field (polygon + 2 m buffer, the same mask the
    viewer uses for under-bridge features and for the ground-layer overwrite;
    the raw DGM there carries dune artifacts) and the hole is **interpolated
-   orthogonal to the representative tangent of the cut**. The bridge polygon
-   **only defines the mask**; the orientation comes from **all rails/highways
-   covered by the bridge polygon** (line points inside the polygon, any layer) —
-   the features in the cut define the cut direction, not the bridge
-   (`bridge_tangent`: length-weighted mean of the per-line covered directions,
-   fallback: extreme covered points on the polygon's PCA axis, then the PCA axis,
-   which can be diagonal for L-shaped/rectangular polygons); per 1 m bin across the bridge, occluded cells are linearly
-   interpolated along the orthogonal axis between the valid non-occluded cells
+   along the motorway/cut direction** (see above). The bridge polygon
+   **only defines the mask**; the hole is interpolated **along the motorway/cut direction** —
+   the representative tangent of all rails/highways covered by the bridge polygon (line points
+   inside the polygon, any layer; `bridge_tangent`: length-weighted mean of the per-line covered
+   directions, fallback: extreme covered points on the polygon's PCA axis, then the PCA axis)
+   **or its perpendicular, whichever has the lower bank median at the hole ends** (the cut floor,
+   not the deck/ramp) — so the stencil is 1D along the motorway tangent (TWIN=0); diagonal for L-shaped/rectangular polygons); per 1 m bin across the bridge, occluded cells are linearly
+   interpolated along the motorway-tangent axis between the valid non-occluded cells
    (`np.interp` uses only the nearest bank cells per side, so distant low ground
    like the Teltow canal ~1.3 km away cannot cut a trench). Boundary values:
    by default the bank value is the **ground (minimum) within an EPS = 6 m

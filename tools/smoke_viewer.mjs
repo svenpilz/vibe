@@ -175,11 +175,21 @@ for (const poly of bridgePolys) {
     }
   }
 }
-const groundGeo = osm3d.buildGroundMesh({ header: domH, values: domfGroundVals }, bmask);
+// feature-height grid (mirrors src/main.js): the ground is clamped below every
+// rendered feature, so roads/rails in a cutting are never covered by ground
+const featOpts = { colorFor: () => [0.5, 0.5, 0.5],
+                   areaMedian: (poly) => osm3d.areaInsetDomMedian(domS, domGrid, poly, 2.0,
+                     (e, n) => maskFn(e, n) || osm3d.inBridgeMask(e - osm3d.ORIGIN[0], osm3d.ORIGIN[1] - n, bridgePolys)),
+                   bridgePolys, dgmAt: dgmS, domAt: domS, domGrid, maskFn,
+                   domWindowMedianAt: (e, n) => osm3d.domWindowMedian(domS, e, n, 2, maskFn) };
+const featH = osm3d.buildFeatureHeightGrid(domH, renderFeatures, assign, featOpts);
+const groundGeo = osm3d.buildGroundMesh({ header: domH, values: domfGroundVals }, bmask, featH);
 const gstep = domH.ncols * domH.nrows > 1000000 ? 2 : 1;
 const fullTris = (Math.ceil(domH.nrows / gstep) - 1) * (Math.ceil(domH.ncols / gstep) - 1) * 2;
 const gTris = groundGeo.getIndex().count / 3;
-if (!(gTris < fullTris && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutout wrong: ${gTris}/${fullTris} tris`);
+// building cutouts remove triangles; adaptive subdivision of cutting quads adds
+// a few back - so allow a small excess over the uniform-step triangle count
+if (!(gTris < fullTris * 1.5 && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutout wrong: ${gTris}/${fullTris} tris`);
 const bg = osm3d.buildBuildingGeometry(bldRings[0], 60, 45);
 if (!bg[0] || !bg[1] || bg[0].getIndex().count === 0 || bg[1].getIndex().count === 0) fail0.push('building geometry empty');
 const gp = groundGeo.getAttribute('position');

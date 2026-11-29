@@ -675,15 +675,129 @@ export function rasterizePolysMask(h, polysLocal) {
   return mask;
 }
 
-export function buildGroundMesh(domfGrid, buildingMask) {
+// per-cell minimum rendered feature height (Infinity where no feature): the
+// ground layer is clamped to sit below every feature, so a road/rail running in
+// a cutting (DGM below the protected DOM surface) is never covered by ground
+export function buildFeatureHeightGrid(h, features, assign, opts) {
+  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
+  const fh = new Float32Array(nc * nr).fill(Infinity);
+  const stamp = (e, n, hv, r) => {
+    const c0 = Math.max(0, Math.floor((e - r - h.origin_x) / cs - 0.5));
+    const c1 = Math.min(nc - 1, Math.ceil((e + r - h.origin_x) / cs - 0.5));
+    const r0 = Math.max(0, Math.floor((n - r - h.origin_y) / cs - 0.5));
+    const r1 = Math.min(nr - 1, Math.ceil((n + r - h.origin_y) / cs - 0.5));
+    for (let row = r0; row <= r1; row++) {
+      const nn = h.origin_y + (row + 0.5) * cs;
+      for (let col = c0; col <= c1; col++) {
+        const ee = h.origin_x + (col + 0.5) * cs;
+        if (Math.hypot(ee - e, nn - n) <= r) {
+          const i = row * nc + col;
+          if (hv < fh[i]) fh[i] = hv;
+        }
+      }
+    }
+  };
+  for (const f of features) {
+    const p = f.properties;
+    if (!renderable(p)) continue;
+    const isArea = 'area:highway' in p || p['man_made'] === 'bridge' || ('railway' in p && f.geometry.type === 'Polygon');
+    const isLine = ('highway' in p || 'railway' in p) && f.geometry.type === 'LineString';
+    if (!isArea && !isLine) continue;
+    const kind = isLine ? 'line' : 'area';
+    const coords = f.geometry.type === 'LineString' ? f.geometry.coordinates
+      : (f.geometry.type === 'Polygon' ? f.geometry.coordinates[0]
+      : (f.geometry.geometries || []).filter(g => g.type === 'Polygon').flatMap(g => g.coordinates[0]));
+    const r = isLine ? lineWidth(p) / 2 + 1.5 : 2.0;
+    // mirror buildPolygonGeometry: same ramp detection + inset sample points
+    let ring = null, contour = null, ramp = false, am = null;
+    if (isArea) {
+      ring = ringOf(f);
+      contour = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length);
+      const isBridge = p['man_made'] === 'bridge';
+      const isL1 = String(p.layer) === '1';
+      ramp = !isBridge && !isL1 && opts.bridgePolys && opts.dgmAt && opts.domWindowMedianAt
+        ? areaIsRamp(contour, p, opts.dgmAt, opts.domWindowMedianAt, opts.bridgePolys)
+          || (opts.domAt && opts.domGrid
+            ? areaOnDom(contour, p, opts.dgmAt, opts.domAt, opts.domGrid, opts.maskFn, opts.bridgePolys)
+            : false)
+        : false;
+      am = (isBridge || isL1 || ramp) && opts.areaMedian ? opts.areaMedian(contour) : null;
+    }
+    const heights = [];
+    const heightsOn = []; // on-structure (elevated) vertex heights only
+    const ptsEn = coords.map(([lon, lat]) => wgs84ToUtm33(lat, lon));
+    for (let i = 0; i < ptsEn.length; i++) {
+      const [e, n] = ptsEn[i];
+      let a;
+      if (isArea) {
+        const [sx, sz] = insetSamplePoint(e - ORIGIN[0], ORIGIN[1] - n, contour);
+        a = assign(e, n, p, [sx + ORIGIN[0], ORIGIN[1] - sz], am, 'area', false, ramp);
+      } else {
+        a = assign(e, n, p, null, null, 'line');
+      }
+      if (a && Number.isFinite(a.height)) {
+        heights.push(a.height);
+        if (a.onBridge) heightsOn.push(a.height);
+        if (isLine) stamp(e, n, a.height, r);
+      }
+      // walk along the segment so midpoints of long segments are stamped too
+      if (isLine && i + 1 < ptsEn.length) {
+        const [e1, n1] = ptsEn[i + 1];
+        const segLen = Math.hypot(e1 - e, n1 - n);
+        const steps = Math.max(1, Math.ceil(segLen / 2));
+        for (let s = 1; s < steps; s++) {
+          const ee = e + (e1 - e) * s / steps;
+          const nn = n + (n1 - n) * s / steps;
+          const aa = assign(ee, nn, p, null, null, 'line');
+          if (aa && Number.isFinite(aa.height)) stamp(ee, nn, aa.height, r);
+        }
+      }
+    }
+    if (isArea && heights.length) {
+      // fill the footprint with the minimum ON-STRUCTURE vertex height when the
+      // area is elevated (viaduct/ramp): under-bridge vertices sit at the canyon
+      // and must not drag the ground down under the elevated part (the canyon
+      // overwrite already keeps the ground below the under-bridge part)
+      const ring = ringOf(f);
+      const hmin = heightsOn.length ? Math.min(...heightsOn) : Math.min(...heights);
+      const xs = ring.map(q => q[0] + ORIGIN[0]), zs = ring.map(q => q[1]);
+      const c0 = Math.max(0, Math.floor((Math.min(...xs) - h.origin_x) / cs - 0.5));
+      const c1 = Math.min(nc - 1, Math.ceil((Math.max(...xs) - h.origin_x) / cs - 0.5));
+      const r0 = Math.max(0, Math.floor((ORIGIN[1] - Math.max(...zs) - h.origin_y) / cs - 0.5));
+      const r1 = Math.min(nr - 1, Math.ceil((ORIGIN[1] - Math.min(...zs) - h.origin_y) / cs - 0.5));
+      for (let row = r0; row <= r1; row++) {
+        const n = h.origin_y + (row + 0.5) * cs;
+        for (let col = c0; col <= c1; col++) {
+          const e = h.origin_x + (col + 0.5) * cs;
+          if (pointInPoly(e - ORIGIN[0], ORIGIN[1] - n, ring)
+              || distToPolyEdges(e - ORIGIN[0], ORIGIN[1] - n, ring) <= 1.5) {
+            const i = row * nc + col;
+            if (hmin < fh[i]) fh[i] = hmin;
+          }
+        }
+      }
+    }
+  }
+  return fh;
+}
+
+function ringOf(f) {
+  return projectRing(ringsOf(f)[0]);
+}
+
+export function buildGroundMesh(domfGrid, buildingMask, featH = null) {
   // Virtual placeholder ground from the DOM-FILTERED grid (domf), with a 3x3
   // minimum filter, minus GROUND_OFFSET. domf already is the DGM on plain ground
   // and keeps the DOM on elevated surfaces (viaducts, ramps, embankments - so
   // they are visible in the ground layer), while bridge-footprint cells were
   // overwritten with the canyon-filled (rim-interpolated) DGM by the caller -
   // under bridges the ground therefore stays at the interpolated ground level,
-  // not the deck. The 3x3 min filter + GROUND_OFFSET keep it strictly below
-  // every OSM feature -> no occlusion, no z-fighting.
+  // not the deck. If featH is given, the ground is additionally clamped below
+  // every rendered feature's height (roads/rails in a cutting are never covered
+  // by the ground). The 3x3 min filter + GROUND_OFFSET keep it strictly below
+  // every OSM feature -> no occlusion, no z-fighting. The mesh is coarse (step 2)
+  // over the big region grid but adaptively subdivided to full resolution where
+  // a quad's interior dips below its corners (cuttings).
   const h = domfGrid.header;
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
   const ox = h.origin_x - ORIGIN[0];
@@ -693,7 +807,7 @@ export function buildGroundMesh(domfGrid, buildingMask) {
   const g = new Float32Array(nc * nr);
   for (let i = 0; i < nc * nr; i++) {
     const f = fvals[i];
-    g[i] = f === nodata ? 0 : f;
+    g[i] = f === nodata ? 0 : (featH && featH[i] - 0.3 < f ? featH[i] - 0.3 : f);
   }
   const gMin = new Float32Array(g);
   for (let row = 0; row < nr; row++) {
@@ -710,36 +824,75 @@ export function buildGroundMesh(domfGrid, buildingMask) {
     }
   }
   const step = nc * nr > 1000000 ? 2 : 1; // coarser mesh over the big region grid
-  const snc = Math.ceil(nc / step);
-  const snr = Math.ceil(nr / step);
-  const positions = new Float32Array(snc * snr * 3);
-  const colors = new Float32Array(snc * snr * 3);
+  // adaptive resolution: a coarse quad whose interior dips > DIP below its
+  // corners (a cutting/trench the coarse mesh would bridge over, burying the
+  // road/rail running in it) is subdivided to full resolution
+  const DIP = 0.3;
+  const vid = new Int32Array(nc * nr).fill(-1);
+  const pos = [];
+  const colArr = [];
   let seed = 7;
   const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  for (let row = 0, sr = 0; row < nr; row += step, sr++) {
-    for (let col = 0, sc = 0; col < nc; col += step, sc++) {
-      const i = row * nc + col;
-      const si = sr * snc + sc;
-      positions[si * 3] = ox + (col + 0.5) * cs;
-      positions[si * 3 + 1] = gMin[i] - GROUND_OFFSET;
-      positions[si * 3 + 2] = oz - (row + 0.5) * cs;
-      const s = 0.85 + 0.3 * rnd();
-      colors[si * 3] = 0.23 * s;   // generic placeholder grass
-      colors[si * 3 + 1] = 0.40 * s;
-      colors[si * 3 + 2] = 0.17 * s;
-    }
+  const emitVertex = (row, col) => {
+    const i = row * nc + col;
+    if (vid[i] !== -1) return vid[i];
+    const id = pos.length / 3;
+    vid[i] = id;
+    pos.push(ox + (col + 0.5) * cs, gMin[i] - GROUND_OFFSET, oz - (row + 0.5) * cs);
+    const s = 0.85 + 0.3 * rnd();
+    colArr.push(0.23 * s, 0.40 * s, 0.17 * s);   // generic placeholder grass
+    return id;
+  };
+  for (let row = 0; row < nr; row += step) {
+    for (let col = 0; col < nc; col += step) emitVertex(row, col);
   }
   const index = [];
-  for (let row = 0, sr = 0; row < nr - step; row += step, sr++) {
-    for (let col = 0, sc = 0; col < nc - step; col += step, sc++) {
+  for (let row = 0; row + step < nr; row += step) {
+    for (let col = 0; col + step < nc; col += step) {
       if (buildingMask && buildingMask[row * nc + col]) continue; // building cutout
-      const a = sr * snc + sc;
-      index.push(a, a + 1, a + snc, a + 1, a + snc + 1, a + snc);
+      const a = vid[row * nc + col];
+      const b = vid[row * nc + col + step];
+      const c = vid[(row + step) * nc + col];
+      const d = vid[(row + step) * nc + col + step];
+      // dip test on the RAW grid (not gMin): subdivide when an interior cell sits
+      // > DIP below the bilinear surface of the 4 corners - i.e. the coarse mesh
+      // would bridge over a narrow cutting and bury the road/rail in it
+      const g00 = g[row * nc + col];
+      const g01 = g[row * nc + col + step];
+      const g10 = g[(row + step) * nc + col];
+      const g11 = g[(row + step) * nc + col + step];
+      let needFine = false;
+      for (let dr = 0; dr <= step && !needFine; dr++) {
+        for (let dc = 0; dc <= step && !needFine; dc++) {
+          if ((dr === 0 || dr === step) && (dc === 0 || dc === step)) continue; // corner
+          const rr = row + dr, cc = col + dc;
+          if (rr >= nr || cc >= nc) continue;
+          const u = dr / step, v = dc / step;
+          const bil = g00 * (1 - u) * (1 - v) + g01 * (1 - u) * v + g10 * u * (1 - v) + g11 * u * v;
+          if (g[rr * nc + cc] < bil - DIP) needFine = true;
+        }
+      }
+      if (step > 1 && needFine) {
+        // subdivide this quad block into step x step fine quads
+        const v = [];
+        for (let dr = 0; dr <= step; dr++) {
+          v[dr] = [];
+          for (let dc = 0; dc <= step; dc++) v[dr][dc] = emitVertex(row + dr, col + dc);
+        }
+        for (let dr = 0; dr < step; dr++) {
+          for (let dc = 0; dc < step; dc++) {
+            index.push(v[dr][dc], v[dr][dc + 1], v[dr + 1][dc],
+                       v[dr][dc + 1], v[dr + 1][dc + 1], v[dr + 1][dc]);
+          }
+        }
+      } else {
+        index.push(a, b, c, b, d, c);
+      }
     }
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colArr), 3));
   geo.setIndex(index);
   geo.computeVertexNormals();
   return geo;
