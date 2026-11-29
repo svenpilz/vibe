@@ -305,6 +305,14 @@ def local_std3(domv, nc, nr):
     return out
 
 
+def local_median3(vals, nc, nr):
+    """3x3 local median (flat array -> flat array); lazy numpy/scipy like load_grid_np."""
+    import numpy as np
+    from scipy.ndimage import median_filter
+    a = np.asarray(vals, dtype=np.float64).reshape(nr, nc)
+    return median_filter(a, size=3, mode='nearest').reshape(-1).tolist()
+
+
 def area_elevated(dom_grid, dgm_grid, poly, obj_mask=None, inset=2.0, std=None):
     """True if the polygon is an elevated surface (ramp/embankment/deck-like):
     median of masked DOM-DGM >= PROTECTED_AREA_DIFF_M AND median local std below
@@ -352,6 +360,12 @@ def protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask=None):
     nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
     mask = bytearray(nc * nr)
     std3 = local_std3(domv, nc, nr)
+    # local median of DOM-DGM: ramp-line buffer circles only protect cells whose
+    # SURFACE is genuinely elevated AND flat - a buffer reaching onto neighboring
+    # ground (e.g. a residential road next to a ramp) must not protect those
+    # cells, or parked-car spikes there are kept as "protected DOM" in the CNN
+    # target/output (car clusters pass a median test but have high local std)
+    med_diff = local_median3([d - g for d, g in zip(domv, dgmv)], nc, nr)
 
     def mark_poly(poly):
         xs = [q[0] for q in poly]
@@ -386,8 +400,10 @@ def protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask=None):
             for col in range(max(0, int((e - r - h['origin_x']) / cs - 0.5)),
                              min(nc, int((e + r - h['origin_x']) / cs - 0.5) + 2)):
                 ee = h['origin_x'] + (col + 0.5) * cs
-                if math.hypot(ee - e, nn - n) <= r:
-                    mask[row * nc + col] = 1
+                idx = row * nc + col
+                if math.hypot(ee - e, nn - n) <= r and med_diff[idx] >= PROTECTED_AREA_DIFF_M \
+                        and std3[idx] < PROTECTED_AREA_STD_M:
+                    mask[idx] = 1
 
     bridges = bridge_polygons(osm)
     for f in dedupe_areas(osm)['features']:

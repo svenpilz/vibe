@@ -4,7 +4,7 @@
   "cv_auc_all": {
     "logreg": 1.0,
     "rf": 1.0,
-    "cnn": 0.9928
+    "cnn": 0.9929
   },
   "threshold": 0.5,
   "window_radius_m": 3,
@@ -22,13 +22,13 @@
   "cnn": "conv3x3(8)+relu -> maxpool2 -> conv3x3(8)+relu -> dense16+relu -> dense1 on 9x9x2 (dom-dgm, local std) patches, Adam/BCE, numpy",
   "train_cells": 25000,
   "confusion": {
-    "tp": 8310,
-    "tn": 16690,
+    "tp": 8520,
+    "tn": 16480,
     "fp": 0,
     "fn": 0,
     "accuracy": 1.0
   },
-  "masked_cells": 2116665,
+  "masked_cells": 2134793,
   "elevated_cells": 3685931,
   "note": "1 = predicted object bump; 0 = kept. OR with the geometric mask; protected surfaces (bridges/layer=1/elevated areas/buildings/ramp lines) never masked.",
   "ncols": 3443,

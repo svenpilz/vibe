@@ -7,7 +7,7 @@
   "ground_residential_rmse_m": 0.1244,
   "ground_residential_max_abs_m": 1.0,
   "buildings_rmse_m": 0.0,
-  "heldout_ramps_bridges_raw_cnn_rmse_m": 1.2626,
+  "heldout_ramps_bridges_raw_cnn_rmse_m": 1.224,
   "train_mask": "residential areas (DGM ground truth) + building footprints (roof height as target); ramps/bridges held out, kept by rule at write time",
   "note": "absolute elevation grid; viewer uses it as the filtered-DOM terrain and OSM default elevation source",
   "ncols": 600,

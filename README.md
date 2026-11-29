@@ -80,7 +80,7 @@ hover readout lets you compare DGM/DOM per point.
 
 | File | Content |
 | --- | --- |
-| `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 10 093 features: 1589 `area:highway` polygons, 33 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke” and the S-Bahn/road bridges around S Schöneberg), 7996 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck — plus 453 `railway=*` features (155 `light_rail`, 127 `rail`, 100 `disused`, …) rendered like roads (dark ballast color, 2–3 m wide ribbons) |
+| `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 10 093 features: 1589 `area:highway` polygons, 33 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke” and the S-Bahn/road bridges around S Schöneberg), 7996 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck — plus 453 `railway=*` features — only `rail`/`light_rail`/`tram` are rendered (dark ballast ribbons, 2–3 m wide; `platform_edge`/`disused`/… are skipped) |
 | `osm_friedenauer_bruecke.meta.json` | Extract metadata; bridge center in WGS84 and UTM33 (387056.77 E / 5814300.79 N) |
 | `osm_objects_friedenauer_bruecke.geojson` | 8186 OSM point/line objects that appear in the DOM: 2397 `highway=street_lamp`, 5784 `natural=tree`, 5 `natural=tree_row` — used to **mask DOM cells** (see below) |
 | `osm_buildings_friedenauer_bruecke.geojson` | 4742 OSM building polygons from the raw bbox XML (`tools/extract_buildings.py`): plain `building` ways **plus 478 `building:part` ways** spatially linked to their parent building (136 parents marked `has_parts`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights; buildings with parts render as one prism per part |
@@ -197,7 +197,11 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    `layer=1` areas, elevated road areas (median of masked DOM−DGM ≥ 1 m **and**
    median 3×3 local std < 0.8 m — real ramps/embankments are flat plateaus,
    tree canopy is bumpy), buildings, and 7 m buffers around ramp lines — there
-   the DOM is the annotation we keep. Exception: **object spikes standing ON a
+   the DOM is the annotation we keep. Ramp-line buffer cells are only protected
+   where the local surface is genuinely elevated AND flat (3×3 median of
+   DOM−DGM ≥ 1 m and local std < 0.8 m), so a buffer reaching onto neighboring
+   ground (e.g. residential way/1116382306) does not protect parked-car spikes
+   there — the CNN target and the DOM-filtered grid stay at the DGM on it. Exception: **object spikes standing ON a
    protected surface** (lamps/trees/masts on a deck or embankment) are detected
    by `protected_surface_spikes` (cell ≥ 2 m above the local 9×9 m median of the
    protected surface, buildings excluded) and flattened to that median, so
@@ -393,9 +397,14 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    see below), `domth` is the region-wide top-hat-filtered DOM, `domt` is the
    region-wide regression target grid `data/dom_train_target_osm_region.bin`
    (DGM + spike-cleaned DOM on protected surfaces).
-   **Tunnels and private ways are not rendered** (`renderable()` in
-   `src/osm3d.js`: skip `tunnel=*` except `no`, skip `access=private`; 225 tunnel
-   features in the current extract). OSM surfaces use an
+   **Only potentially visible features are rendered** (`renderable()` in
+   `src/osm3d.js`): skip `tunnel=*` except `no`, skip `access=private` (225 tunnel
+   features in the current extract), skip `railway` values other than
+   `rail`/`light_rail`/`tram`, skip `highway=service`, and skip `highway=footway`
+   without a `footway=*` tag; feature meshes are additionally **frustum-culled**
+   on camera moves (bounding-sphere test, throttled). The top dialog is a
+   collapsible `<details>` panel, **collapsed by default**; the 7.2 M-cell
+   top-hat grid is built lazily on first use so loading stays fast. OSM surfaces use an
    **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
    fake "shadow") with a procedural **asphalt texture** (world-anchored UVs,
    4 m repeat, high-contrast noise, multiplied with the per-class vertex

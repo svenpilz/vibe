@@ -24,6 +24,7 @@ camera.position.set(-260, 220, -320);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 50, 0);
 controls.enableDamping = true;
+controls.addEventListener('change', scheduleVisibility);
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -53,6 +54,29 @@ let renderFeatures = null;
 let geomMaskGrid = null;
 let learnedMaskGrid = null;
 let tophatMaskGrid = null;
+let domthBuilder = null;
+
+// frustum culling: only render what is potentially visible (bounding-sphere test
+// per feature mesh, re-evaluated throttled on camera moves)
+const frustum = new THREE.Frustum();
+const projView = new THREE.Matrix4();
+const tmpSphere = new THREE.Sphere();
+let visTimer = null;
+function updateVisibility() {
+  projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  frustum.setFromProjectionMatrix(projView);
+  for (const m of osmGroup.children) {
+    if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+    const bs = m.geometry.boundingSphere;
+    tmpSphere.center.copy(bs.center).applyMatrix4(m.matrixWorld);
+    tmpSphere.radius = bs.radius;
+    m.visible = frustum.intersectsSphere(tmpSphere);
+  }
+}
+function scheduleVisibility() {
+  if (visTimer) clearTimeout(visTimer);
+  visTimer = setTimeout(updateVisibility, 120);
+}
 
 const CLASS_COLORS = {
   bridge: [0.75, 0.75, 0.78],
@@ -106,7 +130,7 @@ function colorFor(props) {
 } 
 
 function buildTerrain(name) {
-  const grid = grids[name];
+  const grid = name === 'domth' && domthBuilder ? domthBuilder() : grids[name];
   const h = grid.header;
   const vals = grid.values;
   const nc = h.ncols;
@@ -216,6 +240,7 @@ function rebuildOsm() {
     }
   }
   scene.add(osmGroup);
+  updateVisibility();
   const terrainLabel = state.terrain === 'none' ? 'off'
     : state.terrain === 'domf' ? `DOM filtered - CNN elevations (height colors ${state.heightColors ? 'on' : 'off'})`
     : state.terrain === 'domth' ? `DOM top-hat (height colors ${state.heightColors ? 'on' : 'off'})`
@@ -305,15 +330,24 @@ function wireUi() {
       // an object (tree/lamp/mast/car) - the filtered DOM is the DGM there
       || (!maskAt(protectedMask.values, protectedMask.header, e, n)
           && samplers.dom(e, n) - samplers.dgm(e, n) >= 2.0);
-    const domthValues = new Float32Array(dom.values.length);
-    for (let i = 0; i < dom.values.length; i++) {
-      const e = dom.header.origin_x + (i % dom.header.ncols + 0.5) * dom.header.cellsize;
-      const n = dom.header.origin_y + (Math.floor(i / dom.header.ncols) + 0.5) * dom.header.cellsize;
-      domthValues[i] = maskAt(tophatMask.values, tophatMask.header, e, n) ? dgm.values[i] : dom.values[i];
-    }
-    grids.domth = { header: dom.header, values: domthValues };
-    samplers.domth = makeSampler(grids.domth);
+    // the DOM top-hat grid is a 7.2M-cell loop - build it lazily on first use of
+    // the "domth" radio view so loading stays fast
     luts.domth = luts.dom;
+    domthBuilder = () => {
+      if (!grids.domth) {
+        const h = dom.header;
+        const nc = h.ncols;
+        const domthValues = new Float32Array(dom.values.length);
+        for (let i = 0; i < dom.values.length; i++) {
+          const e = h.origin_x + (i % nc + 0.5) * h.cellsize;
+          const n = h.origin_y + (Math.floor(i / nc) + 0.5) * h.cellsize;
+          domthValues[i] = maskAt(tophatMask.values, tophatMask.header, e, n) ? dgm.values[i] : dom.values[i];
+        }
+        grids.domth = { header: h, values: domthValues };
+        samplers.domth = makeSampler(grids.domth);
+      }
+      return grids.domth;
+    };
     // the whole scene uses the region-wide pipeline outputs: masks
     // (protected/vegetation/learned/top-hat), the CNN filtered-DOM grid and
     // the CNN training-target grid all cover the full OSM region

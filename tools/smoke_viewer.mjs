@@ -281,6 +281,12 @@ const nTunnel = renderFeatures.filter(f => f.properties.tunnel && f.properties.t
 const nPrivate = renderFeatures.filter(f => f.properties.access === 'private').length;
 if (renderFeatures.some(f => osm3d.renderable(f.properties) && (f.properties.tunnel && f.properties.tunnel !== 'no' || f.properties.access === 'private'))) fail.push('renderable() must reject tunnels/private');
 if (!osm3d.renderable({ highway: 'residential' })) fail.push('renderable() must accept normal roads');
+// only rail/light_rail/tram render as tracks; no service roads; footway only with footway tag
+for (const r of ['rail', 'light_rail', 'tram']) if (!osm3d.renderable({ railway: r })) fail.push(`railway=${r} must render`);
+for (const r of ['disused', 'platform_edge', 'subway', 'preserved']) if (osm3d.renderable({ railway: r })) fail.push(`railway=${r} must not render`);
+if (osm3d.renderable({ highway: 'service' })) fail.push('highway=service must not render');
+if (osm3d.renderable({ highway: 'footway' })) fail.push('highway=footway without footway tag must not render');
+if (!osm3d.renderable({ highway: 'footway', footway: 'sidewalk' })) fail.push('highway=footway with footway tag must render');
 // building roof fallback: DOM ground-level footprint -> building:levels heuristic
 if (osm3d.roofHeightWithFallback(45.2, 45.0, { 'building:levels': '4' }) !== 57.0) fail.push('levels fallback wrong');
 if (osm3d.roofHeightWithFallback(52.0, 45.0, { 'building:levels': '4' }) !== 52.0) fail.push('DOM roof must win when >= 3 m above base');

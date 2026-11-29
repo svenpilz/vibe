@@ -47,10 +47,16 @@ export function projectRing(ringWgs84) {
   });
 }
 
-// tunnels and private ways are not rendered
+// only potentially visible features are rendered: no tunnels, no private ways,
+// only railway rail/light_rail/tram (not platform_edge/disused/...), no
+// highway=service, and highway=footway only with a footway=* tag
+const RAILWAY_RENDER = new Set(['rail', 'light_rail', 'tram']);
 export function renderable(props) {
   if (props.tunnel && props.tunnel !== 'no') return false;
   if (props.access === 'private') return false;
+  if (props.railway && !RAILWAY_RENDER.has(props.railway)) return false;
+  if (props.highway === 'service') return false;
+  if (props.highway === 'footway' && !props.footway) return false;
   return true;
 }
 
@@ -492,7 +498,7 @@ const LINE_WIDTH = {
   footway: 2, path: 2, cycleway: 3, pedestrian: 3, steps: 2, platform: 3, corridor: 2,
 };
 
-const RAILWAY_WIDTH = { rail: 3, light_rail: 3, subway: 3, tram: 2, platform_edge: 2, disused: 2 };
+const RAILWAY_WIDTH = { rail: 3, light_rail: 3, tram: 2 };
 
 export function lineWidth(props) {
   if (props.railway) return RAILWAY_WIDTH[props.railway] ?? 2.5;

@@ -9,9 +9,11 @@
                font-family: system-ui, sans-serif; overflow: hidden; }
   #app { position: fixed; inset: 0; }
   #panel { position: fixed; top: 10px; left: 10px; background: rgba(16, 20, 26, 0.85);
-           padding: 10px 14px; border-radius: 8px; font-size: 0.85rem; line-height: 1.6; }
+           padding: 10px 14px; border-radius: 8px; font-size: 0.85rem; line-height: 1.6; max-width: 340px; }
+  #panel summary { cursor: pointer; font-weight: 600; }
   #panel label { display: block; }
-  #status { margin-top: 6px; color: #7ee2a8; font-family: ui-monospace, monospace; font-size: 0.75rem; }
+  #status { position: fixed; top: 10px; left: 380px; color: #7ee2a8; font-family: ui-monospace, monospace;
+            font-size: 0.75rem; background: rgba(16, 20, 26, 0.85); padding: 6px 10px; border-radius: 6px; }
   #readout { position: fixed; bottom: 10px; left: 10px; font-family: ui-monospace, monospace;
              font-size: 0.78rem; background: rgba(16, 20, 26, 0.85); padding: 6px 10px;
              border-radius: 6px; }
@@ -24,8 +26,8 @@
 </head>
 <body>
 <div id="app"></div>
-<div id="panel">
-  <strong>Friedenauer Brücke — OSM + DGM/DOM</strong>
+<details id="panel">
+  <summary>Friedenauer Brücke — OSM + DGM/DOM</summary>
   <label>terrain: <input type="radio" name="terrain" value="none" checked> off
     <input type="radio" name="terrain" value="dgm"> DGM
     <input type="radio" name="terrain" value="dom"> DOM
@@ -36,8 +38,8 @@
   <label><input type="checkbox" id="showAreas" checked> area polygons</label>
   <label><input type="checkbox" id="showLines" checked> highway lines</label>
   <label><input type="checkbox" id="showGround" checked> ground layer + extruded buildings (placeholder)</label>
-  <div id="status">loading…</div>
-</div>
+</details>
+<div id="status">loading…</div>
 <div id="readout"></div>
 <div id="help">Google-Earth controls: left-drag orbit · right-drag pan · wheel zoom</div>
 <script type="module" src="src/main.js"></script>

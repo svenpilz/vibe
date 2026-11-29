@@ -383,6 +383,17 @@ class TestSampler(unittest.TestCase):
         self.assertGreater(found_checked, 0, 'expected masked lamp/tree cells near the bridge')
         self.assertGreater(found_spike, 0, 'expected masked spikes that would trigger without mask')
 
+    def test_panel_collapsed_by_default_and_frustum_culling(self):
+        with open(os.path.join(REPO, 'index.html'), encoding='utf-8') as f:
+            idx = f.read()
+        self.assertIn('<details id="panel">', idx, 'top dialog must be a collapsible <details>')
+        self.assertNotIn('<details id="panel" open', idx, 'top dialog must be collapsed by default')
+        with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:
+            main_js = f.read()
+        self.assertIn('frustum', main_js, 'viewer must frustum-cull feature meshes')
+        self.assertIn("controls.addEventListener('change', scheduleVisibility)", main_js,
+                      'visibility must be re-evaluated on camera moves')
+
     def test_dedupe_coincident_area_polygons(self):
         deduped = hf.dedupe_areas(self.osm)
         areas = [f for f in deduped['features']
