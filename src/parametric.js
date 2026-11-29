@@ -16,7 +16,7 @@ import { buildCarMesh, CarSim } from './car.js';
 const isBrowser = typeof document !== 'undefined' && typeof window !== 'undefined';
 
 // shared scene groups (filled by main()); used by the mouse handlers
-const groups = { terrain: null, buildings: null, streets: null, railways: null, areas: null, bridges: null };
+const groups = { terrain: null, buildings: null, streets: null, railways: null, areas: null, bridges: null, markings: null };
 let domS = null;
 
 const RIBBON_LIFT = 0.06;   // keep ribbons/slabs just above the terrain to avoid z-fighting
@@ -29,9 +29,41 @@ const CLS_COLORS = {
 };
 const KIND_COLORS = { bridge: 0x8a8f98, ramp: 0x9a9488, viaduct: 0x8a8f98, under: 0xb0aaa0 };
 
+// surface palette ported from the main branch's 2D viewer (src/features.ts
+// SURFACE_COLORS), so road/area surfaces get the same colors as the micromaps
+const SURFACE_COLORS = {
+  asphalt: 0x3d3d42, concrete: 0x8d8d93, 'concrete:plates': 0x9a9aa0,
+  sett: 0x7a6a52, paving_stones: 0x75685a, 'paving_stones:lanes': 0x75685a,
+  cobblestone: 0x6d6055, 'cobblestone:flattened': 0x6d6055,
+  unhewn_cobblestone: 0x5e5347, granite: 0x83756a, gravel: 0xa89c85,
+  fine_gravel: 0xb3a892, compacted: 0x96917f, ground: 0x7d745f, dirt: 0x806f52,
+  sand: 0xcbb384, grass: 0x5d7a44, grass_paver: 0x688052, metal: 0x9aa4ad,
+  wood: 0x8a6f4d, pebblestone: 0x9b9284, woodchips: 0x8a6f4d,
+};
+const SURFACE_DEFAULT = 0x4a4a50;
+const MARKING_COLOR = 0xe8e8e8;
+
+function surfaceColorOf(prim) {
+  const sc = prim.surface_colour;
+  if (sc) {
+    const m = /^#?([0-9a-fA-F]{6})$/.exec(String(sc).trim());
+    if (m) return parseInt(m[1], 16);
+  }
+  const s = prim.surface;
+  if (s) {
+    const key = String(s);
+    if (SURFACE_COLORS[key] !== undefined) return SURFACE_COLORS[key];
+    const base = key.split(';')[0].split(':')[0];
+    return SURFACE_COLORS[base] ?? SURFACE_DEFAULT;
+  }
+  return null;
+}
+
 function colorFor(prim) {
   if (prim.type === 'railway') return 0x3a3d44;
   if (prim.type === 'bridge') return 0x8a8f98;
+  const sc = surfaceColorOf(prim);
+  if (sc !== null) return sc;
   if (KIND_COLORS[prim.kind]) return KIND_COLORS[prim.kind];
   return CLS_COLORS[prim.cls] ?? CLS_COLORS.default;
 }
@@ -396,6 +428,66 @@ export function ribbonGeometry(line, heights, width) {
   return geo;
 }
 
+// Lane markings, ported from the main branch's 2D renderer (main.ts
+// drawLaneMarkings): the lanes split the fitted road width equally (laneW =
+// width/lanes); the border between opposite directions is solid, borders
+// between same-direction lanes are dashed (1.2 m dash / 1.0 m gap). Forward
+// lane count exactly like the extractor: a one-way road runs all lanes forward.
+// Offsets use the averaged vertex normals of ribbonGeometry (negative = left).
+export function laneMarkingGeometries(prim) {
+  const lanes = prim.lanes;
+  if (!lanes || lanes < 2 || !prim.line || prim.line.length < 2) return [];
+  const line = prim.line, heights = prim.heights;
+  const n = line.length;
+  const laneW = prim.width / lanes;
+  const leftM = (lanes * laneW) / 2;
+  const fwd = prim.lanes_fwd ?? (prim.oneway ? lanes : Math.ceil(lanes / 2));
+  const normals = [];
+  for (let i = 0; i < n; i++) {
+    const q = line[Math.min(i + 1, n - 1)];
+    const r = line[Math.max(i - 1, 0)];
+    let dx = q[0] - r[0], dz = q[1] - r[1];
+    const len = Math.hypot(dx, dz) || 1;
+    normals.push([-dz / len, dx / len]);
+  }
+  const MARK_W = 0.12, LIFT = 0.12, DASH = 1.2, GAP = 1.0;
+  const geoms = [];
+  for (let k = 1; k < lanes; k++) {
+    const offM = k * laneW - leftM;
+    const solid = fwd > 0 && fwd < lanes && k === lanes - fwd;
+    const off = line.map((p, i) => [p[0] + normals[i][0] * offM, p[1] + normals[i][1] * offM]);
+    const offH = heights.map((h) => h + LIFT);
+    if (solid) {
+      geoms.push(ribbonGeometry(off, offH, MARK_W));
+      continue;
+    }
+    let cur = null, acc = 0, phase = 0; // phase 0 = dash, 1 = gap
+    const limit = () => (phase === 0 ? DASH : GAP);
+    for (let i = 0; i < n; i++) {
+      if (i === 0) { cur = { pts: [off[0]], hs: [offH[0]] }; continue; }
+      const ax = off[i - 1][0], az = off[i - 1][1];
+      const bx = off[i][0], bz = off[i][1];
+      const d = Math.hypot(bx - ax, bz - az);
+      if (d < 1e-9) continue;
+      let t = 0;
+      while (t < d - 1e-9) {
+        const step = Math.min(limit() - acc, d - t);
+        const t1 = t + step;
+        cur.pts.push([ax + (bx - ax) * t1 / d, az + (bz - az) * t1 / d]);
+        cur.hs.push(offH[i - 1] + (offH[i] - offH[i - 1]) * t1 / d);
+        acc += step; t = t1;
+        if (acc >= limit() - 1e-9) {
+          if (phase === 0 && cur.pts.length >= 2) geoms.push(ribbonGeometry(cur.pts, cur.hs, MARK_W));
+          cur = { pts: [cur.pts[cur.pts.length - 1]], hs: [cur.hs[cur.hs.length - 1]] };
+          acc = 0; phase = 1 - phase;
+        }
+      }
+    }
+    if (phase === 0 && cur && cur.pts.length >= 2) geoms.push(ribbonGeometry(cur.pts, cur.hs, MARK_W));
+  }
+  return geoms;
+}
+
 export function buildingGeometry(ring, base, roof, shape = 'flat', roofHeight = 0) {
   // prism with walls base->eave and a roof on top. `roof` is the DOM-fitted
   // mid-roof height, so eave = roof - roofHeight/2, ridge/apex = roof + roofHeight/2.
@@ -579,7 +671,7 @@ async function main() {
   setSplash(`building ${sceneJson.primitives.length} primitives…`);
   // collect per-group geometry lists, then merge each group into a single
   // vertex-colored mesh (one draw call per group instead of one per primitive)
-  const geoms = { buildings: [], streets: [], railways: [], areas: [], bridges: [] };
+  const geoms = { buildings: [], streets: [], railways: [], areas: [], bridges: [], markings: [] };
   const bridgeDecks = sceneJson.primitives.filter((p) => p.type === 'bridge');
   for (const prim of sceneJson.primitives) {
     if ((prim.type === 'area' || prim.type === 'junction') && prim.kind === 'bridge' && prim.deck_bottom === undefined) {
@@ -598,7 +690,10 @@ async function main() {
       }
       if (best) prim.deck_bottom = best.deck_bottom;
     }
-    if (prim.type === 'building') {
+    if (prim.type === 'marking') {
+      // suppressed centerline: only its lane markings are rendered (like main)
+      for (const g of laneMarkingGeometries(prim)) geoms.markings.push({ geo: g, color: MARKING_COLOR });
+    } else if (prim.type === 'building') {
       geoms.buildings.push({
         geo: buildingGeometry(prim.ring, prim.base, prim.roof),  // flat roofs (vertex budget)
         color: prim.fallback ? 0xb9a88f : 0xc9c2b4,
@@ -608,6 +703,9 @@ async function main() {
         geo: ribbonGeometry(prim.line, prim.heights, prim.width),
         color: colorFor(prim),
       });
+      if (prim.type === 'street') {
+        for (const g of laneMarkingGeometries(prim)) geoms.markings.push({ geo: g, color: MARKING_COLOR });
+      }
     } else if (prim.type === 'area' || prim.type === 'junction') {
       // on-deck slabs skirt only to the deck bottom (the bridge deck itself is
       // the extruded span; the space under it stays hollow)
@@ -624,15 +722,16 @@ async function main() {
     counts[prim.type + ':' + (prim.kind || '')] = (counts[prim.type + ':' + (prim.kind || '')] || 0) + 1;
   }
   const mergedMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const buildingMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true });
   for (const [name, items] of Object.entries(geoms)) {
     if (!items.length) continue;
-    groups[name] = new THREE.Mesh(mergeGeometries(items), mergedMat);
+    groups[name] = new THREE.Mesh(mergeGeometries(items), name === 'buildings' ? buildingMat : mergedMat);
     scene.add(groups[name]);
   }
 
   for (const [key, id] of [['terrain', 'showTerrain'], ['buildings', 'showBuildings'],
     ['streets', 'showStreets'], ['railways', 'showRailways'], ['areas', 'showAreas'],
-    ['bridges', 'showBridges']]) {
+    ['bridges', 'showBridges'], ['markings', 'showMarkings']]) {
     const el = document.getElementById(id);
     if (el) el.addEventListener('change', () => { if (groups[key]) groups[key].visible = el.checked; });
   }
@@ -719,6 +818,11 @@ async function main() {
       readoutEl.textContent = `car ${Math.abs(carSim.speed * 3.6).toFixed(0)} km/h | E ${(carSim.x + ORIGIN[0]).toFixed(1)} N ${(ORIGIN[1] - carSim.z).toFixed(1)} | ${carSim.y.toFixed(2)} m`;
     } else {
       controls.update();
+    }
+    // lane markings are 0.12 m wide - only worth rendering when zoomed in
+    if (groups.markings) {
+      const cb = document.getElementById('showMarkings');
+      groups.markings.visible = !!(cb && cb.checked) && camera.position.distanceTo(controls.target) < 300;
     }
     renderer.render(scene, camera);
   });

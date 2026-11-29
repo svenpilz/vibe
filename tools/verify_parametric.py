@@ -64,7 +64,8 @@ def cls_of_osm_feature(f, buildings_feats):
 
 def cls_of_prim(p):
     return {'building': 'building', 'bridge': 'bridge', 'junction': 'junction',
-            'area': 'road_area', 'railway': 'railway', 'street': 'road_line'}[p['type']]
+            'area': 'road_area', 'railway': 'railway', 'street': 'road_line',
+            'marking': 'road_line'}[p['type']]  # markings are visual only, not stamped below
 
 
 def to_utm_line(line):
@@ -206,6 +207,8 @@ def build_masks(mode, stride=1):
         mark_poly_h(ref['building'], hf.project_ring(f['geometry']['coordinates'][0]))
 
     for prim in scene['primitives']:
+        if prim['type'] == 'marking':
+            continue  # lane markings sit on the covering area - not a separate mask class
         c = cls_of_prim(prim)
         if prim['type'] in ('street', 'railway'):
             mark_line_h(model[c], to_utm_line(prim['line']), prim['width'])

@@ -133,7 +133,7 @@ class TestParametricModelFit(unittest.TestCase):
                             f'ramp {r.get("osm_id")} does not reach a deck level')
         # ramp areas sit between ground and deck level
         for r in ramps:
-            if r['type'] in ('street', 'railway'):
+            if r['type'] not in ('area', 'junction'):
                 continue
             ring = [(q[0] + hf.BRIDGE_E, hf.BRIDGE_N - q[1]) for q in r['rings'][0]]
             g, _ = pm.poly_cells_median(self.dgm, ring, 1.0)
@@ -197,7 +197,8 @@ class TestParametricModelFit(unittest.TestCase):
             self.assertAlmostEqual(p['roof'] - p['base'], p['height'], places=2)
 
     def test_viaducts_are_flat_plateaus(self):
-        viaducts = [p for p in self.prims if p.get('kind') == 'viaduct']
+        viaducts = [p for p in self.prims
+                    if p.get('kind') == 'viaduct' and p['type'] in ('street', 'railway', 'area', 'junction')]
         self.assertTrue(viaducts, 'need at least one viaduct (S-Bahn) in the window')
         for v in viaducts:
             hs = v['heights'] if 'heights' in v else [v['height']]
@@ -353,18 +354,30 @@ class TestParametricSceneFile(unittest.TestCase):
         self.assertEqual(len(self.scene['origin_utm33']), 2)
         self.assertGreater(len(self.scene['primitives']), 5000)
         for p in self.scene['primitives'][:200]:
-            self.assertIn(p['type'], ('building', 'street', 'railway', 'area', 'junction', 'bridge'))
+            self.assertIn(p['type'], ('building', 'street', 'railway', 'area', 'junction', 'bridge', 'marking'))
             if p['type'] == 'building':
                 self.assertIn('ring', p)
                 self.assertIn('base', p)
                 self.assertIn('roof', p)
-            elif p['type'] in ('street', 'railway'):
+            elif p['type'] in ('street', 'railway', 'marking'):
                 self.assertEqual(len(p['line']), len(p['heights']))
             elif p['type'] in ('area', 'junction'):
                 self.assertIn('rings', p)
                 self.assertIsNotNone(p['height'])
             elif p['type'] == 'bridge':
                 self.assertIn('deck', p)
+
+    def test_surface_and_lane_tags(self):
+        prims = self.scene['primitives']
+        n_surface = sum(1 for p in prims if p.get('surface'))
+        n_lanes = sum(1 for p in prims if p.get('lanes', 0) >= 2)
+        n_marking = sum(1 for p in prims if p['type'] == 'marking')
+        self.assertGreater(n_surface, 1000, 'surface tags should be carried into the scene')
+        self.assertGreater(n_lanes, 100, 'lane-bearing ways should be carried into the scene')
+        self.assertGreater(n_marking, 50, 'suppressed lane-bearing centerlines keep their markings')
+        for p in prims:
+            if p['type'] == 'marking':
+                self.assertGreaterEqual(p['lanes'], 2)
         size = os.path.getsize(os.path.join(DATA, 'parametric_scene.json'))
         self.assertLess(size, 20 * 1024 * 1024, 'scene file should stay reasonably small')
 

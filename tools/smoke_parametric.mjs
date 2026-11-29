@@ -62,6 +62,15 @@ for (const prim of scene.primitives) {
       throw new Error(`line ${prim.osm_id}: ${prim.line.length} points vs ${prim.heights.length} heights`);
     }
     checkGeometry(mod.ribbonGeometry(prim.line, prim.heights, prim.width), `line ${prim.osm_id}`);
+    for (const g of mod.laneMarkingGeometries(prim)) checkGeometry(g, `marking ${prim.osm_id}`);
+  } else if (prim.type === 'marking') {
+    if (prim.line.length !== prim.heights.length) {
+      throw new Error(`marking ${prim.osm_id}: ${prim.line.length} points vs ${prim.heights.length} heights`);
+    }
+    if (!prim.lanes || prim.lanes < 2) throw new Error(`marking ${prim.osm_id}: needs lanes >= 2`);
+    const gs = mod.laneMarkingGeometries(prim);
+    if (gs.length === 0) throw new Error(`marking ${prim.osm_id}: no marking geometries`);
+    for (const g of gs) checkGeometry(g, `marking ${prim.osm_id}`);
   } else if (prim.type === 'area' || prim.type === 'junction') {
     checkGeometry(mod.slabGeometry(prim.rings, prim.height, dgmFlat, prim.heights || null), `area ${prim.osm_id}`);
   } else if (prim.type === 'bridge') {
@@ -120,12 +129,20 @@ if (hollow === 0) throw new Error('deck not hollow: deckH must exceed driveH und
 // merged per-group geometry (the viewer renders one mesh per group)
 {
   const geoms = { buildings: [], streets: [], railways: [], areas: [], bridges: [] };
+  let nMarkingGeoms = 0;
   for (const prim of scene.primitives) {
     if (prim.type === 'building') geoms.buildings.push({ geo: mod.buildingGeometry(prim.ring, prim.base, prim.roof, prim.roof_shape || 'flat', prim.roof_height || 0), color: 0xc9c2b4 });
-    else if (prim.type === 'street' || prim.type === 'railway') geoms[prim.type === 'railway' ? 'railways' : 'streets'].push({ geo: mod.ribbonGeometry(prim.line, prim.heights, prim.width), color: 0x888888 });
+    else if (prim.type === 'street' || prim.type === 'railway') {
+      geoms[prim.type === 'railway' ? 'railways' : 'streets'].push({ geo: mod.ribbonGeometry(prim.line, prim.heights, prim.width), color: 0x888888 });
+      for (const g of mod.laneMarkingGeometries(prim)) { geoms.markings ||= []; geoms.markings.push({ geo: g, color: 0xe8e8e8 }); nMarkingGeoms++; }
+    } else if (prim.type === 'marking') {
+      geoms.markings ||= [];
+      for (const g of mod.laneMarkingGeometries(prim)) { geoms.markings.push({ geo: g, color: 0xe8e8e8 }); nMarkingGeoms++; }
+    }
     else if (prim.type === 'area' || prim.type === 'junction') geoms.areas.push({ geo: mod.slabGeometry(prim.rings, prim.height, dgmFlat, prim.heights || null, prim.kind === 'bridge' && prim.deck_bottom !== undefined ? prim.deck_bottom : null), color: 0x999999 });
     else if (prim.type === 'bridge') geoms.bridges.push({ geo: mod.buildingGeometry(prim.ring, prim.deck_bottom, prim.deck, 'flat', 0), color: 0x8a8f98 });
   }
+  if (nMarkingGeoms === 0) throw new Error('no lane marking geometries generated');
   for (const [name, items] of Object.entries(geoms)) {
     if (!items.length) continue;
     checkGeometry(mod.mergeGeometries(items), `merged:${name}`);

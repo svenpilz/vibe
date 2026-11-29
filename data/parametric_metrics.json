@@ -3,6 +3,7 @@
  "counts": {
   "bridge": 33,
   "suppressed_line": 1239,
+  "marking": 471,
   "street": 3484,
   "kind:ground": 4907,
   "railway": 282,

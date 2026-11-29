@@ -392,6 +392,34 @@ def _fit_line(pts, props, dgm, dom, canyon, bindex, decks, obj_mask):
     return 'ground', [ground_sample(e, n) for e, n in pts], {}
 
 
+def lane_surface_props(props):
+    """Surface + lane attributes carried into the scene for rendering (the same
+    tags the main branch's 2D viewer uses for surface colors and lane markings).
+    """
+    out = {}
+    s = props.get('surface')
+    if s:
+        out['surface'] = s
+    sc = props.get('surface:colour') or props.get('colour')
+    if sc:
+        out['surface_colour'] = sc
+    try:
+        ln = props.get('lanes')
+        if ln is not None and float(ln) >= 2:
+            out['lanes'] = int(float(ln))
+    except (TypeError, ValueError):
+        pass
+    try:
+        lf = props.get('lanes:forward')
+        if lf is not None and float(lf) >= 0:
+            out['lanes_fwd'] = int(float(lf))
+    except (TypeError, ValueError):
+        pass
+    if props.get('oneway') in ('yes', 'true', '1'):
+        out['oneway'] = True
+    return out
+
+
 def road_width(props):
     w = props.get('width')
     try:
@@ -680,21 +708,33 @@ def build_scene(mode='region'):
         if res is None:
             continue
         kind, heights, info = res
+        is_rail = bool(props.get('railway'))
+        cls = props.get('highway') or props.get('railway')
+        width = RAILWAY_WIDTH_M.get(cls, 3.0) if is_rail else road_width(props)
+        lsp = lane_surface_props(props)
         if props.get('highway'):
             mid = pts[len(pts) // 2]
             if covered_by_area(props.get('highway'), int(float(props.get('layer') or 0)),
                                mid[0], mid[1]):
                 count('suppressed_line')
+                # the centerline is hidden by its area (same as main), but a
+                # lane-bearing centerline still carries the lane markings
+                if lsp.get('lanes'):
+                    primitives.append({'type': 'marking',
+                                       'line': to_local(pts),
+                                       'heights': [round(h, 3) for h in heights],
+                                       'width': round(width, 2),
+                                       'layer': int(float(props.get('layer') or 0)),
+                                       'cls': cls, 'kind': kind,
+                                       'osm_id': props.get('osm_id'), **lsp})
+                    count('marking')
                 continue
-        is_rail = bool(props.get('railway'))
-        cls = props.get('highway') or props.get('railway')
-        width = RAILWAY_WIDTH_M.get(cls, 3.0) if is_rail else road_width(props)
         prim = {'type': 'railway' if is_rail else 'street',
                 'line': to_local(pts),
                 'heights': [round(h, 3) for h in heights],
                 'width': round(width, 2),
                 'layer': int(float(props.get('layer') or 0)),
-                'cls': cls, 'kind': kind, 'osm_id': props.get('osm_id')}
+                'cls': cls, 'kind': kind, 'osm_id': props.get('osm_id'), **lsp}
         if info:
             prim['fit'] = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in info.items()}
         primitives.append(prim)
@@ -730,7 +770,7 @@ def build_scene(mode='region'):
                 'height': round(height, 3) if height is not None else None,
                 'cls': props.get('area:highway'), 'kind': kind,
                 'layer': int(float(props.get('layer') or 0)),
-                'osm_id': props.get('osm_id')}
+                'osm_id': props.get('osm_id'), **lane_surface_props(props)}
         if heights is not None:
             prim['heights'] = [[round(h, 3) for h in ring] for ring in heights]
         if info:
