@@ -364,7 +364,7 @@ else {
   if (!(viaduct.maxY - base >= 1.0)) fail.push(`viaduct area way/1281699603 not lifted from the DOM: maxY ${viaduct.maxY} vs base ${base.toFixed(2)}`);
 }
 
-console.log(JSON.stringify({ areas: nArea, lines: nLine, railLines: nRail, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length, tunnelsSkipped: nTunnel, privateSkipped: nPrivate, tunnelsSkipped: nTunnel, privateSkipped: nPrivate,
+console.log(JSON.stringify({ areas: nArea, lines: nLine, railLines: nRail, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length, tunnelsSkipped: nTunnel, privateSkipped: nPrivate,
   bridge, motorwayAreas: motorwayAreas.length, maxAreaSpan: Math.max(...areaSpans) }, null, 1));
 if (fail.length) {
   console.error('SMOKE FAIL:', fail.join(' | '));

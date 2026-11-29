@@ -427,7 +427,13 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
 ```
 index.html            app entry (static)
 src/main.js           data loading / viewer
-tools/                fetch_osm.py, fetch_height.py, utm.py (stdlib only)
-tests/test_data.py    data validation (unittest)
+src/osm3d.js          OSM geometry building + height assignment (JS mirror of tools/heightfield.py)
+src/grid.js           grid loading / bilinear sampling / height-color LUT
+src/utm.js            WGS84 -> UTM33 (JS port of tools/utm.py)
+vendor/               vendored three.js + OrbitControls addon
+tools/                offline pipeline + verification scripts (fetch_* need network;
+                      learn_* need numpy/scipy/sklearn); heightfield.py is the shared
+                      geometry/height library, smoke_viewer.mjs smoke-tests src/ in node
+tests/                test_data.py + test_render.py (unittest; run before every push)
 data/                 staged datasets (+ raw/ provenance)
 ```

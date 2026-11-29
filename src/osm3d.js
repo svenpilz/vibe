@@ -552,8 +552,7 @@ export function buildPolygonGeometry(feature, assign, opts) {
     const [sx, sz] = insetSamplePoint(x, z, contour);
     return assign(x + ORIGIN[0], ORIGIN[1] - z, feature.properties, [sx + ORIGIN[0], ORIGIN[1] - sz], areaMed, 'area', false, ramp);
   });
-  const shape = new THREE.Shape(pts);
-  const tris = THREE.ShapeUtils.triangulateShape(contour.map(([x, z]) => new THREE.Vector2(x, z)), []);
+  const tris = THREE.ShapeUtils.triangulateShape(pts, []);
   const positions = [];
   const colors = [];
   const uvs = [];
@@ -843,44 +842,56 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null) {
     colArr.push(0.23 * s, 0.40 * s, 0.17 * s);   // generic placeholder grass
     return id;
   };
-  for (let row = 0; row < nr; row += step) {
-    for (let col = 0; col < nc; col += step) emitVertex(row, col);
-  }
+  // building cutout: true if any cell of the (row..row+drs, col..col+dcs) block
+  // is inside a building footprint - the old code only checked the top-left
+  // corner of a coarse quad, so ground was drawn inside building footprints
+  const blockMasked = (row, col, drs, dcs) => {
+    if (!buildingMask) return false;
+    for (let dr = 0; dr <= drs; dr++) {
+      for (let dc = 0; dc <= dcs; dc++) {
+        if (buildingMask[(row + dr) * nc + col + dc]) return true;
+      }
+    }
+    return false;
+  };
   const index = [];
-  for (let row = 0; row + step < nr; row += step) {
-    for (let col = 0; col + step < nc; col += step) {
-      if (buildingMask && buildingMask[row * nc + col]) continue; // building cutout
-      const a = vid[row * nc + col];
-      const b = vid[row * nc + col + step];
-      const c = vid[(row + step) * nc + col];
-      const d = vid[(row + step) * nc + col + step];
+  for (let row = 0; row < nr; row += step) {
+    const row1 = Math.min(row + step, nr - 1); // clamp: cover the last row/col too
+    for (let col = 0; col < nc; col += step) {
+      const col1 = Math.min(col + step, nc - 1);
+      if (row1 === row || col1 === col) continue; // degenerate edge block (the clamped neighbor covers it)
+      const drs = row1 - row, dcs = col1 - col;
+      if (blockMasked(row, col, drs, dcs)) continue; // building cutout
+      const a = emitVertex(row, col);
+      const b = emitVertex(row, col1);
+      const c = emitVertex(row1, col);
+      const d = emitVertex(row1, col1);
       // dip test on the RAW grid (not gMin): subdivide when an interior cell sits
       // > DIP below the bilinear surface of the 4 corners - i.e. the coarse mesh
       // would bridge over a narrow cutting and bury the road/rail in it
       const g00 = g[row * nc + col];
-      const g01 = g[row * nc + col + step];
-      const g10 = g[(row + step) * nc + col];
-      const g11 = g[(row + step) * nc + col + step];
+      const g01 = g[row * nc + col1];
+      const g10 = g[row1 * nc + col];
+      const g11 = g[row1 * nc + col1];
       let needFine = false;
-      for (let dr = 0; dr <= step && !needFine; dr++) {
-        for (let dc = 0; dc <= step && !needFine; dc++) {
-          if ((dr === 0 || dr === step) && (dc === 0 || dc === step)) continue; // corner
-          const rr = row + dr, cc = col + dc;
-          if (rr >= nr || cc >= nc) continue;
-          const u = dr / step, v = dc / step;
+      for (let dr = 0; dr <= drs && !needFine; dr++) {
+        for (let dc = 0; dc <= dcs && !needFine; dc++) {
+          if ((dr === 0 || dr === drs) && (dc === 0 || dc === dcs)) continue; // corner
+          const u = dr / drs, v = dc / dcs;
           const bil = g00 * (1 - u) * (1 - v) + g01 * (1 - u) * v + g10 * u * (1 - v) + g11 * u * v;
-          if (g[rr * nc + cc] < bil - DIP) needFine = true;
+          if (g[(row + dr) * nc + col + dc] < bil - DIP) needFine = true;
         }
       }
-      if (step > 1 && needFine) {
-        // subdivide this quad block into step x step fine quads
+      if (needFine && (drs > 1 || dcs > 1)) {
+        // subdivide this quad block into drs x dcs fine (1-cell) quads
         const v = [];
-        for (let dr = 0; dr <= step; dr++) {
+        for (let dr = 0; dr <= drs; dr++) {
           v[dr] = [];
-          for (let dc = 0; dc <= step; dc++) v[dr][dc] = emitVertex(row + dr, col + dc);
+          for (let dc = 0; dc <= dcs; dc++) v[dr][dc] = emitVertex(row + dr, col + dc);
         }
-        for (let dr = 0; dr < step; dr++) {
-          for (let dc = 0; dc < step; dc++) {
+        for (let dr = 0; dr < drs; dr++) {
+          for (let dc = 0; dc < dcs; dc++) {
+            if (blockMasked(row + dr, col + dc, 0, 0)) continue; // building cutout
             index.push(v[dr][dc], v[dr][dc + 1], v[dr + 1][dc],
                        v[dr][dc + 1], v[dr + 1][dc + 1], v[dr + 1][dc]);
           }

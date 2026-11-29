@@ -1,3 +1,4 @@
+import functools
 import json
 import math
 import os
@@ -74,10 +75,19 @@ def load_learned_mask(name='dom_object_mask'):
     return header, bytearray(struct.unpack(f'<{n}B', raw))
 
 
-def building_polys():
-    """Building footprints from the raw bbox OSM XML (UTM33 polygons)."""
+@functools.lru_cache(maxsize=1)
+def _bbox_root():
+    """Parsed raw bbox OSM XML, cached: the ~48 MB file was re-parsed on every
+    building_polys()/vegetation_polys()/raw_way_poly() call otherwise."""
     import xml.etree.ElementTree as ET
-    root = ET.parse(os.path.join(DATA, 'raw', 'osm_friedenauer_bruecke_bbox.osm')).getroot()
+    return ET.parse(os.path.join(DATA, 'raw', 'osm_friedenauer_bruecke_bbox.osm')).getroot()
+
+
+@functools.lru_cache(maxsize=1)
+def building_polys():
+    """Building footprints from the raw bbox OSM XML (UTM33 polygons).
+    Cached: callers only read the returned list."""
+    root = _bbox_root()
     nodes = {n.get('id'): n for n in root.findall('node')}
     polys = []
     for w in root.findall('way'):
@@ -99,12 +109,12 @@ VEGETATION_LANDUSE = ('forest', 'grass', 'meadow', 'greenfield', 'recreation_gro
 VEGETATION_LEISURE = ('garden', 'park', 'nature_reserve')
 
 
+@functools.lru_cache(maxsize=1)
 def vegetation_polys():
     """Vegetation landuse polygons from the raw bbox OSM XML (UTM33 polys):
     gardens, scrub, woods, parks, grass - places where the DOM shows canopy,
-    not ground."""
-    import xml.etree.ElementTree as ET
-    root = ET.parse(os.path.join(DATA, 'raw', 'osm_friedenauer_bruecke_bbox.osm')).getroot()
+    not ground. Cached: callers only read the returned list."""
+    root = _bbox_root()
     nodes = {n.get('id'): n for n in root.findall('node')}
     polys = []
     for w in root.findall('way'):
@@ -289,11 +299,17 @@ PROTECTED_AREA_STD_M = 0.8   # ...and whose median 3x3 local DOM std is below th
                              # elevated surfaces are flat plateaus, tree canopy is bumpy
 
 
-def local_std3(domv, nc, nr):
-    """3x3 local standard deviation of the DOM grid (flat array -> flat array)."""
+def local_std3(domv, nc, nr, row0=0, row1=None, col0=0, col1=None):
+    """3x3 local standard deviation of the DOM grid (flat array -> flat array).
+    Only the given cell range is computed (cells outside stay 0.0); the default
+    range is the whole grid."""
+    if row1 is None:
+        row1 = nr
+    if col1 is None:
+        col1 = nc
     out = [0.0] * (nc * nr)
-    for row in range(nr):
-        for col in range(nc):
+    for row in range(max(0, row0), min(nr, row1)):
+        for col in range(max(0, col0), min(nc, col1)):
             vals = []
             for dr in (-1, 0, 1):
                 for dc in (-1, 0, 1):
@@ -306,11 +322,35 @@ def local_std3(domv, nc, nr):
 
 
 def local_median3(vals, nc, nr):
-    """3x3 local median (flat array -> flat array); lazy numpy/scipy like load_grid_np."""
-    import numpy as np
-    from scipy.ndimage import median_filter
-    a = np.asarray(vals, dtype=np.float64).reshape(nr, nc)
-    return median_filter(a, size=3, mode='nearest').reshape(-1).tolist()
+    """3x3 local median (flat array -> flat array). Uses scipy when available,
+    else a numpy sliding-window median (edge-padded == mode='nearest'), else a
+    pure-python fallback - so the library stays usable stdlib-only."""
+    try:
+        import numpy as np
+        from scipy.ndimage import median_filter
+        a = np.asarray(vals, dtype=np.float64).reshape(nr, nc)
+        return median_filter(a, size=3, mode='nearest').reshape(-1).tolist()
+    except ImportError:
+        pass
+    try:
+        import numpy as np
+        a = np.asarray(vals, dtype=np.float64).reshape(nr, nc)
+        ap = np.pad(a, 1, mode='edge')
+        w = np.lib.stride_tricks.sliding_window_view(ap, (3, 3))
+        return np.median(w, axis=(-2, -1)).reshape(-1).tolist()
+    except ImportError:
+        out = [0.0] * (nc * nr)
+        for row in range(nr):
+            for col in range(nc):
+                vs = []
+                for dr in (-1, 0, 1):
+                    for dc in (-1, 0, 1):
+                        rr, cc = row + dr, col + dc
+                        if 0 <= rr < nr and 0 <= cc < nc:
+                            vs.append(vals[rr * nc + cc])
+                vs.sort()
+                out[row * nc + col] = vs[len(vs) // 2]
+        return out
 
 
 def area_elevated(dom_grid, dgm_grid, poly, obj_mask=None, inset=2.0, std=None):
@@ -321,10 +361,16 @@ def area_elevated(dom_grid, dgm_grid, poly, obj_mask=None, inset=2.0, std=None):
     h, domv = dom_grid
     _, dgmv = dgm_grid
     nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
-    if std is None:
-        std = local_std3(domv, nc, nr)
     xs = [q[0] for q in poly]
     ys = [q[1] for q in poly]
+    if std is None:
+        # only cells inside the polygon are ever read from std: compute the 3x3
+        # std just over the polygon's cell range (+1 margin), not the whole grid
+        std = local_std3(domv, nc, nr,
+                         max(0, int((min(ys) - h['origin_y']) / cs - 0.5) - 1),
+                         min(nr, int((max(ys) - h['origin_y']) / cs - 0.5) + 3),
+                         max(0, int((min(xs) - h['origin_x']) / cs - 0.5) - 1),
+                         min(nc, int((max(xs) - h['origin_x']) / cs - 0.5) + 3))
     diffs = []
     stds = []
     for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
@@ -416,18 +462,21 @@ def protected_surface_mask(dom_grid, dgm_grid, osm, obj_mask=None):
     return mask
 
 
-def building_mask(h):
-    """Cell mask of building footprints (from the raw bbox OSM XML)."""
+def building_mask(h, cell_range=None):
+    """Cell mask of building footprints (from the raw bbox OSM XML). With
+    cell_range=(row0, row1, col0, col1) (exclusive bounds) only that block of
+    cells is computed - enough when only cells inside one polygon are read."""
     mask = bytearray(h['ncols'] * h['nrows'])
     cs = h['cellsize']
+    br0, br1, bc0, bc1 = cell_range if cell_range else (0, h['nrows'], 0, h['ncols'])
     for poly in building_polys():
         xs = [q[0] for q in poly]
         ys = [q[1] for q in poly]
-        for row in range(max(0, int((min(ys) - h['origin_y']) / cs - 0.5)),
-                         min(h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
+        for row in range(max(br0, int((min(ys) - h['origin_y']) / cs - 0.5)),
+                         min(br1, h['nrows'], int((max(ys) - h['origin_y']) / cs - 0.5) + 2)):
             n = h['origin_y'] + (row + 0.5) * cs
-            for col in range(max(0, int((min(xs) - h['origin_x']) / cs - 0.5)),
-                             min(h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
+            for col in range(max(bc0, int((min(xs) - h['origin_x']) / cs - 0.5)),
+                             min(bc1, h['ncols'], int((max(xs) - h['origin_x']) / cs - 0.5) + 2)):
                 e = h['origin_x'] + (col + 0.5) * cs
                 if point_in_poly(e, n, poly):
                     mask[row * h['ncols'] + col] = 1
@@ -468,11 +517,11 @@ def protected_surface_spikes(dom_grid, prot_mask, bld_mask, win=4):
     return spikes, cleaned
 
 
+@functools.lru_cache(maxsize=None)
 def raw_way_poly(wid):
     """UTM33 ring of a way from the raw bbox OSM XML - for validation areas that
     are not part of the app's filtered OSM extract (e.g. parking lots)."""
-    import xml.etree.ElementTree as ET
-    root = ET.parse(os.path.join(DATA, 'raw', 'osm_friedenauer_bruecke_bbox.osm')).getroot()
+    root = _bbox_root()
     nodes = {n.get('id'): n for n in root.findall('node')}
     for w in root.findall('way'):
         if w.get('id') != str(wid):
@@ -658,7 +707,7 @@ def in_bridge_mask(x, y, bridge_polys, buffer_m=BRIDGE_BUFFER):
 
 
 def dist_to_bridge_outline(x, y, bridge_polys):
-    return min(dist_to_poly_edges(x, y, poly) for poly in bridge_polys)
+    return min((dist_to_poly_edges(x, y, poly) for poly in bridge_polys), default=float('inf'))
 
 
 def dom_window_median(dom_grid, e, n, r=2, mask=None):
@@ -735,7 +784,10 @@ def area_on_dom(poly, props, dgm_grid, dom_grid, bridge_polys, dom_mask=None, st
     h = dom_grid[0]
     test_mask = dom_mask
     if dom_mask is not None:
-        bmask = building_mask(h)
+        # only cells inside poly are ever read from the mask: rasterize the
+        # building footprints just over the polygon's cell range
+        col0, col1, row0, row1 = _cell_range(h, poly)
+        bmask = building_mask(h, (row0, row1 + 1, col0, col1 + 1))
         test_mask = bytearray(a | b for a, b in zip(dom_mask, bmask))
     return area_elevated(dom_grid, dgm_grid, poly, test_mask, std=std)
 

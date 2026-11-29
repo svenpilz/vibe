@@ -271,9 +271,31 @@ class TestRegionGrids(unittest.TestCase):
         h = self.dgm_h
         nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
         # the masked hole for THIS bridge = polygon + BRIDGE_BUFFER (same mask as
-        # tools/harmonize_ground.py); the rim = unchanged cells just outside it
+        # tools/harmonize_ground.py); the rim = unchanged cells just outside it.
+        # Precompute the mask over the polygon's bbox (padded past the buffer) -
+        # testing every one of the 7.2M region cells against the polygon directly
+        # makes this test take many minutes
+        xs = [p[0] for p in poly]
+        ys = [p[1] for p in poly]
+        pad = int(hf.BRIDGE_BUFFER / cs) + 2
+        c0 = max(0, int((min(xs) - h['origin_x']) / cs - 0.5) - pad)
+        c1 = min(nc - 1, int((max(xs) - h['origin_x']) / cs - 0.5) + pad + 1)
+        r0 = max(0, int((min(ys) - h['origin_y']) / cs - 0.5) - pad)
+        r1 = min(nr - 1, int((max(ys) - h['origin_y']) / cs - 0.5) + pad + 1)
+        bmask = bytearray(nc * nr)
+        for row in range(r0, r1 + 1):
+            n = h['origin_y'] + (row + 0.5) * cs
+            for col in range(c0, c1 + 1):
+                e = h['origin_x'] + (col + 0.5) * cs
+                if hf.point_in_poly(e, n, poly) or hf.dist_to_poly_edges(e, n, poly) <= hf.BRIDGE_BUFFER:
+                    bmask[row * nc + col] = 1
+
         def in_mask(e, n):
-            return hf.point_in_poly(e, n, poly) or hf.dist_to_poly_edges(e, n, poly) <= hf.BRIDGE_BUFFER
+            col = int((e - h['origin_x']) / cs - 0.5)
+            row = int((n - h['origin_y']) / cs - 0.5)
+            if not (0 <= col < nc and 0 <= row < nr):
+                return False
+            return bmask[row * nc + col] == 1
         hole = set(i for i in range(len(u)) if g[i] != u[i])
         inside, rim = [], []
         for row in range(nr):

@@ -683,7 +683,7 @@ class TestSampler(unittest.TestCase):
         preserved (stays elevated above the DGM) while its spikes are gone."""
         h, domv = self.dom
         _, dgmv = self.dgm
-        cs = h['ncols'] and h['cellsize']
+        cs = h['cellsize']
         nc = h['ncols']
         mask = hf.combined_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)
         geom = hf.build_dom_mask(self.dom, hf.load_objects(), self.dgm, self.osm)

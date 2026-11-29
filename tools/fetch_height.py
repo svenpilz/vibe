@@ -85,20 +85,6 @@ def load_tile_points(zip_url, cache_dir):
                     yield float(parts[0]), float(parts[1]), float(parts[2])
 
 
-def crop_window(points, origin_x, origin_y, ncols, nrows):
-    grid = [NODATA] * (ncols * nrows)
-    filled = 0
-    for e, n, h in points:
-        col = int(e - origin_x - 0.5)
-        row = int(n - origin_y - 0.5)
-        if 0 <= col < ncols and 0 <= row < nrows:
-            grid[row * ncols + col] = h
-            filled += 1
-    if filled != ncols * nrows:
-        raise RuntimeError(f'window not fully covered: {filled}/{ncols * nrows} cells filled')
-    return grid
-
-
 def export_dataset(key, cfg, origin_x, origin_y, ncols, nrows, cache_dir):
     links = tile_links(cfg['feed'], cfg['prefix'])
     tiles = window_tiles(origin_x, origin_y, ncols, nrows, links)

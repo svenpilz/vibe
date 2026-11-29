@@ -6,7 +6,7 @@ import {
   buildFeatureHeightGrid,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
   buildGroundMesh, buildBuildingGeometry, rasterizePolysMask,
-  polygonCentroid, ringsOf, renderable, roofHeightWithFallback, pointInPoly, inBridgeMask,
+  polygonCentroid, ringsOf, renderable, roofHeightWithFallback, inBridgeMask,
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
@@ -60,9 +60,6 @@ let groundMesh = null;
 let osmGroup = new THREE.Group();
 let maskFn = null;
 let renderFeatures = null;
-let geomMaskGrid = null;
-let learnedMaskGrid = null;
-let tophatMaskGrid = null;
 let domthBuilder = null;
 let assignOptsFn = null;
 
@@ -247,10 +244,20 @@ function refreshTerrain() {
 
 let rebuilding = false;
 let rebuildAgain = false;
+const osmStats = { areas: 0, bridges: 0, lines: 0, errors: 0 };
+function updateStatus() {
+  const terrainLabel = state.terrain === 'none' ? 'off'
+    : state.terrain === 'domf' ? `DOM filtered - CNN elevations (height colors ${state.heightColors ? 'on' : 'off'})`
+    : state.terrain === 'domth' ? `DOM top-hat (height colors ${state.heightColors ? 'on' : 'off'})`
+    : state.terrain === 'domt' ? `CNN training target - DGM + DOM on protected (height colors ${state.heightColors ? 'on' : 'off'})`
+    : `${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'})`;
+  statusEl.textContent = `terrain ${terrainLabel} | areas ${osmStats.areas} (bridges ${osmStats.bridges}) | lines ${osmStats.lines}${osmStats.errors ? ` | build errors ${osmStats.errors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
+}
 async function rebuildOsm() {
   if (rebuilding) { rebuildAgain = true; return; }
   rebuilding = true;
   scene.remove(osmGroup);
+  for (const m of osmGroup.children) m.geometry.dispose(); // free GPU buffers of the previous build
   osmGroup = new THREE.Group();
   let nAreas = 0;
   let nLines = 0;
@@ -292,12 +299,11 @@ async function rebuildOsm() {
   updateVisibility();
   rebuilding = false;
   if (rebuildAgain) { rebuildAgain = false; rebuildOsm(); }
-  const terrainLabel = state.terrain === 'none' ? 'off'
-    : state.terrain === 'domf' ? `DOM filtered - CNN elevations (height colors ${state.heightColors ? 'on' : 'off'})`
-    : state.terrain === 'domth' ? `DOM top-hat (height colors ${state.heightColors ? 'on' : 'off'})`
-    : state.terrain === 'domt' ? `CNN training target - DGM + DOM on protected (height colors ${state.heightColors ? 'on' : 'off'})`
-    : `${state.terrain.toUpperCase()} (height colors ${state.heightColors ? 'on' : 'off'})`;
-  statusEl.textContent = `terrain ${terrainLabel} | areas ${nAreas} (bridges ${nBridge}) | lines ${nLines}${nErrors ? ` | build errors ${nErrors}` : ''} | deck median DOM ${deckMed.map((m) => (m === null ? 'n/a' : m.toFixed(2) + ' m')).join(', ')}`;
+  osmStats.areas = nAreas;
+  osmStats.bridges = nBridge;
+  osmStats.lines = nLines;
+  osmStats.errors = nErrors;
+  updateStatus();
 }
 
 const raycaster = new THREE.Raycaster();
@@ -337,14 +343,14 @@ function wireUi() {
   document.querySelectorAll('input[name="terrain"]').forEach((r) => {
     r.addEventListener('change', () => {
       state.terrain = r.value;
-      refreshTerrain();
-      rebuildOsm();
+      refreshTerrain(); // OSM geometry does not depend on the terrain view
+      updateStatus();
     });
   });
   document.getElementById('heightColors').addEventListener('change', (ev) => {
     state.heightColors = ev.target.checked;
     refreshTerrain();
-    rebuildOsm();
+    updateStatus();
   });
   document.getElementById('showLines').addEventListener('change', (ev) => {
     state.showLines = ev.target.checked;
@@ -365,7 +371,7 @@ function wireUi() {
     wireUi();
     setSplash('downloading data: DGM/DOM 1 m region grids, masks, CNN elevation grid, OSM extract, buildings…');
     await tick();
-    const [dgm, dgmH, dom, osmData, objData, bldData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
+    const [dgm, dgmCanyon, dom, osmData, objData, bldData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_osm_region'),
       loadGrid('data/dgm_canyon_osm_region'),
       loadGrid('data/dom_osm_region'),
@@ -381,17 +387,14 @@ function wireUi() {
       loadJson('data/raw/dom_height_lut.json'),
       loadJson('data/raw/dgm_height_lut.json'),
     ]);
-    grids = { dgm, dgmH, dom };
-    samplers = { dgm: makeSampler(dgm), dgmH: makeSampler(dgmH), dom: makeSampler(dom) };
+    grids = { dgm, dgmCanyon, dom };
+    samplers = { dgm: makeSampler(dgm), dgmCanyon: makeSampler(dgmCanyon), dom: makeSampler(dom) };
     luts = { dom: makeLut(lutDom), dgm: makeLut(lutDgm) };
     osm = osmData;
     renderFeatures = dedupeAreas(osm.features);
     setSplash('building the DOM object mask (street lamps, trees, vegetation)…');
     await tick();
     const domMask = buildDomMask(objData, dom, dgm, protectedMask, vegMask);
-    geomMaskGrid = { header: dom.header, values: domMask };
-    learnedMaskGrid = learnedMask;
-    tophatMaskGrid = tophatMask;
     maskFn = (e, n) => maskAt(domMask, dom.header, e, n)
       || maskAt(learnedMask.values, learnedMask.header, e, n)
       || maskAt(tophatMask.values, tophatMask.header, e, n)
@@ -446,7 +449,7 @@ function wireUi() {
         for (let col = c0; col <= c1; col++) {
           const e = dom.header.origin_x + (col + 0.5) * dom.header.cellsize;
           if (inBridgeMask(e - ORIGIN[0], ORIGIN[1] - n, bridgePolys)) {
-            domfGround.values[row * dom.header.ncols + col] = dgmH.values[row * dom.header.ncols + col];
+            domfGround.values[row * dom.header.ncols + col] = dgmCanyon.values[row * dom.header.ncols + col];
           }
         }
       }
@@ -458,7 +461,7 @@ function wireUi() {
     samplers.domt = makeSampler(grids.domt);
     luts.domt = luts.dom;
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
-    assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmH);
+    assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmCanyon);
     assignOptsFn = () => ({
       colorFor,
       // area medians skip object cells AND cells under bridge footprints (the
