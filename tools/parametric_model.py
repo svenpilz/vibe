@@ -279,6 +279,35 @@ def _densify_seg(a, b, ha, hb, out, ground_sample, tol, min_step):
         _densify_seg((mx, my), b, mh, hb, out, ground_sample, tol, min_step)
 
 
+def densify_ramp_line(pts, heights, bridge_end, deck, ground, step=4.0):
+    """Densify a ramp line along its smoothstep ground->deck profile, so the
+    ribbon is a smooth slope instead of one flat height per (long) segment.
+    Original OSM vertices keep their fitted (vcache) heights."""
+    if len(pts) < 2:
+        return pts, heights
+    total = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+    def prof(t):
+        t = smoothstep(t)
+        return ground + (deck - ground) * (1.0 - t) if bridge_end == 0 else ground + (deck - ground) * t
+    out = [(pts[0][0], pts[0][1], heights[0])]
+    s = 0.0
+    for i in range(1, len(pts)):
+        a = pts[i - 1]
+        e, n = pts[i]
+        d = math.hypot(e - a[0], n - a[1])
+        nseg = max(1, math.ceil(d / step))
+        for k in range(1, nseg + 1):
+            t = k / nseg
+            if k == nseg:
+                out.append((e, n, heights[i]))
+            else:
+                ee = a[0] + (e - a[0]) * t
+                nn = a[1] + (n - a[1]) * t
+                out.append((ee, nn, prof((s + d * t) / total if total else 0.0)))
+        s += d
+    return [(p[0], p[1]) for p in out], [p[2] for p in out]
+
+
 def densify_ground_line(pts, heights, ground_sample, tol=0.12, min_step=3.0):
     """Densify a DGM-draped line; the original OSM vertices keep their heights
     (shared-node continuity via vcache is preserved), only intermediate
@@ -544,7 +573,25 @@ def fit_area(rings, props, dgm, dom, canyon, bindex, decks, obj_mask, vcache=Non
             # validate against the tracked DOM-DGM level difference: a ramp area
             # must actually be elevated, not merely touch a bridge
             if h is not None and g is not None and h - g >= 0.8:
-                return 'ramp', h, {'dom_median': h}, None
+                # drape the ramp area per ring vertex on the masked DOM (the
+                # DOM-DGM difference tracks the ramp surface); vertices at the
+                # bridge abutment take the deck height so the ramp connects
+                hh = []
+                for ring in rings:
+                    rh = []
+                    for e, n in ring:
+                        if bindex.contains(e, n, 0.0) or bindex.dist_outline(e, n, RAMP_RADIUS) <= TOUCH_RADIUS:
+                            v = deck_at(bindex, decks, e, n) or h
+                        elif in_grid(dom[0], e, n):
+                            dv = dom_window_median(dom, e, n, mask=obj_mask)
+                            gv = sample(dgm, e, n)
+                            v = dv if (dv is not None and dv - gv >= 0.5) else gv
+                        else:
+                            v = sample(dgm, e, n)
+                        rh.append(cached(e, n, v))
+                    hh.append(rh)
+                hmed = median([x for ring in hh for x in ring])
+                return 'ramp', hmed, {'dom_median': h}, hh
     if vehicular:
         # viaduct / embankment: flat elevated plateau in the masked DOM
         h_hdr = dom[0]
@@ -741,6 +788,14 @@ def build_scene(mode='region'):
             # (sparse) OSM vertices, not one flat height per segment
             gs = lambda e, n: sample(canyon, e, n) if bindex.contains(e, n, 0.0) else sample(dgm, e, n)
             pts, heights = densify_ground_line(pts, heights, gs)
+        elif kind == 'ramp' and info.get('deck_end') is not None and info.get('ground_end') is not None:
+            # ramp links to the bridge must slope, not render flat: densify the
+            # smoothstep profile between the ground end and the deck end
+            d0 = bindex.dist_outline(pts[0][0], pts[0][1], RAMP_RADIUS)
+            d1 = bindex.dist_outline(pts[-1][0], pts[-1][1], RAMP_RADIUS)
+            bridge_end = 0 if d0 <= d1 else 1
+            pts, heights = densify_ramp_line(pts, heights, bridge_end,
+                                             info['deck_end'], info['ground_end'])
         is_rail = bool(props.get('railway'))
         cls = props.get('highway') or props.get('railway')
         width = RAILWAY_WIDTH_M.get(cls, 3.0) if is_rail else road_width(props)

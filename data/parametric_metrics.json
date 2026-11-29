@@ -289,7 +289,7 @@
    "deck_end": 46.189998626708984,
    "ground_end": 43.763186787763864,
    "mid_dom_diff": 6.344228542126764,
-   "n_vertices": 4
+   "n_vertices": 36
   },
   {
    "osm_id": 24295270,
@@ -297,7 +297,7 @@
    "deck_end": 46.189998626708984,
    "ground_end": 45.856917204617105,
    "mid_dom_diff": 4.944405565848214,
-   "n_vertices": 2
+   "n_vertices": 4
   },
   {
    "osm_id": 322543969,
@@ -305,7 +305,7 @@
    "deck_end": 42.459999084472656,
    "ground_end": 33.05289856881461,
    "mid_dom_diff": 7.617040620927554,
-   "n_vertices": 4
+   "n_vertices": 32
   },
   {
    "osm_id": 341989111,
@@ -313,7 +313,7 @@
    "deck_end": 45.540000915527344,
    "ground_end": 32.639290850286294,
    "mid_dom_diff": 7.474666170275633,
-   "n_vertices": 6
+   "n_vertices": 38
   },
   {
    "osm_id": 830617290,
@@ -321,7 +321,7 @@
    "deck_end": 45.540000915527344,
    "ground_end": 37.989702440661354,
    "mid_dom_diff": 7.740627572129824,
-   "n_vertices": 3
+   "n_vertices": 4
   },
   {
    "osm_id": 1442296109,
@@ -337,7 +337,7 @@
    "deck_end": 43.13999938964844,
    "ground_end": 34.745082212070464,
    "mid_dom_diff": 1.1662432834719638,
-   "n_vertices": 2
+   "n_vertices": 24
   },
   {
    "osm_id": 324100359,
@@ -345,7 +345,7 @@
    "deck_end": 43.13999938964844,
    "ground_end": 34.757657709094076,
    "mid_dom_diff": 8.481747570651699,
-   "n_vertices": 2
+   "n_vertices": 24
   }
  ],
  "viaducts": [

@@ -131,7 +131,9 @@ class TestParametricModelFit(unittest.TestCase):
             self.assertTrue(mono, f'ramp {r.get("osm_id")} profile not monotone')
             self.assertTrue(any(abs(max(hs) - d) < 1.5 for d in decks),
                             f'ramp {r.get("osm_id")} does not reach a deck level')
-        # ramp areas sit between ground and deck level
+        # ramp areas are draped per ring vertex: they must span levels (not one
+        # flat height), stay below/around deck level, and reach the deck at the
+        # abutment end
         for r in ramps:
             if r['type'] not in ('area', 'junction'):
                 continue
@@ -139,8 +141,12 @@ class TestParametricModelFit(unittest.TestCase):
             g, _ = pm.poly_cells_median(self.dgm, ring, 1.0)
             if g is None:
                 continue
-            self.assertGreater(r['height'], g + 0.3, 'ramp area must be elevated')
-            self.assertLessEqual(r['height'], max(decks) + 0.5, 'ramp area above deck?')
+            flat = [h for ring_h in r['heights'] for h in ring_h] if r.get('heights') else [r['height']]
+            self.assertGreater(max(flat) - min(flat), 1.0,
+                               f'ramp area {r.get("osm_id")} must slope, not be flat')
+            self.assertLessEqual(max(flat), max(decks) + 0.5, 'ramp area above deck?')
+            self.assertTrue(any(abs(max(flat) - d) < 1.5 for d in decks),
+                            f'ramp area {r.get("osm_id")} does not reach a deck level')
         for m in self.metrics['ramps']:
             self.assertGreaterEqual(m['mid_dom_diff'], 1.0,
                                     'ramp middle must be elevated in DOM-DGM')
