@@ -10,8 +10,13 @@ taken from the bridge's main connections (start/end): road/rail lines that touch
 the bridge polygon in 2D (a vertex inside the polygon or within 2 m of its edges)
 AND carry the same `layer` tag as the bridge; the tangent is the direction between
 their extreme points projected on the polygon. PCA of the polygon is only the
-fallback since it can be diagonal for L-shaped/rectangular polygons. Per 1 m bin across the bridge,
-occluded cells are linearly interpolated along the orthogonal axis between the
+fallback since it can be diagonal for L-shaped/rectangular polygons). The masked area is the
+bridge polygon + BRIDGE_BUFFER (2 m, the same mask the viewer uses for under-bridge features).
+Two boundary cases: where the bridge continues into ramps, the bridge outline itself is a
+valid boundary value; for the remaining (non-connected) rim, bank values are taken EPS = 3 m
+beyond the hole edge ALONG the integration direction, so cells aligned with the bridge edge
+(dune artifacts) are skipped and genuine ground is hit. Per 1 m bin
+across the bridge, occluded cells are linearly interpolated along the orthogonal axis between the
 valid non-occluded cells (np.interp uses only the nearest bank cells per side,
 so distant low ground like the canal ~1.3 km away cannot cut a trench), then a
 diffusion inside the mask only (rim fixed) smooths the fill along the bin axis.
@@ -70,7 +75,38 @@ def bridge_tangent(poly, osm, pca_axis, bridge_layer=None):
     return pca_axis
 
 
-def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None):
+def _point_in_poly_grid(ee, nn, poly):
+    inside = np.zeros(ee.shape, dtype=bool)
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            cond = ((yi > nn) != (yj > nn)) & (ee < (xj - xi) * (nn - yi) / (yj - yi) + xi)
+        inside ^= cond
+        j = i
+    return inside
+
+
+def _dist_to_edges_grid(ee, nn, poly):
+    dedge = np.full(ee.shape, np.inf)
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        x1, y1 = poly[j]
+        x2, y2 = poly[i]
+        dx, dy = x2 - x1, y2 - y1
+        L2 = dx * dx + dy * dy
+        if L2 == 0:
+            d = np.hypot(ee - x1, nn - y1)
+        else:
+            t = np.clip(((ee - x1) * dx + (nn - y1) * dy) / L2, 0.0, 1.0)
+            d = np.hypot(ee - (x1 + t * dx), nn - (y1 + t * dy))
+        dedge = np.minimum(dedge, d)
+        j = i
+    return dedge
+
+
+def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None, ramp_polys=None):
     """Fill the cells inside one bridge polygon from the surrounding valid DGM.
 
     2D problem: the bridge area is MASKED in the elevation field (the raw DGM
@@ -98,7 +134,7 @@ def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None):
     ys = pts[:, 1]
     # local sub-window around the polygon (banks only needed nearby; keeps the
     # region-wide run fast - the fill is a local 2D problem)
-    margin = 250.0
+    margin = 400.0
     r0 = max(0, int((ys.min() - margin - h['origin_y']) / cs) - 1)
     r1 = min(nr, int((ys.max() + margin - h['origin_y']) / cs) + 2)
     c0 = max(0, int((xs.min() - margin - h['origin_x']) / cs) - 1)
@@ -107,37 +143,64 @@ def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None):
     rr, cc = np.meshgrid(np.arange(r0, r1), np.arange(c0, c1), indexing='ij')
     ee = h['origin_x'] + (cc + 0.5) * cs
     nn = h['origin_y'] + (rr + 0.5) * cs
-    inside = np.zeros(ee.shape, dtype=bool)
-    j = len(poly) - 1
-    for i in range(len(poly)):
-        xi, yi = poly[i]
-        xj, yj = poly[j]
-        with np.errstate(divide='ignore', invalid='ignore'):
-            cond = ((yi > nn) != (yj > nn)) & (ee < (xj - xi) * (nn - yi) / (yj - yi) + xi)
-        inside ^= cond
-        j = i
-    occ[r0:r1, c0:c1] = inside
-    if not inside.any():
+    # MASK the bridge area = polygon + BRIDGE_BUFFER (same mask the viewer uses
+    # for under-bridge features). The bridge outline itself is an OK boundary
+    # value where the bridge continues into ramps, but cells aligned with the
+    # hole edge can carry dune artifacts - so when picking bank values below,
+    # advance EPS along the integration direction past the hole edge to make
+    # sure we hit a genuine ground value
+    inside = _point_in_poly_grid(ee, nn, poly)
+    mask = inside | (_dist_to_edges_grid(ee, nn, poly) <= hf.BRIDGE_BUFFER)
+    occ[r0:r1, c0:c1] = mask
+    if not mask.any():
         return occ, g.copy()
     s = (ee - c[0]) * axis[0] + (nn - c[1]) * axis[1]      # integration direction
     w = (ee - c[0]) * perp[0] + (nn - c[1]) * perp[1]      # bin axis (across)
     wbin = np.round(w).astype(np.int64)
     gsub = g[r0:r1, c0:c1]
     valid = gsub != nodata
-    bank = valid & ~inside
+    bank = valid & ~mask
     from scipy.ndimage import uniform_filter
+    # ramp cells (OSM ramp areas touching the bridge): where the hole edge meets
+    # a ramp, the value ON the bridge boundary is used (no EPS advance) so the
+    # ramp stays connected to the bridge
+    ramp_sub = None
+    if ramp_polys:
+        ramp_sub = np.zeros(ee.shape, dtype=bool)
+        for rp in ramp_polys:
+            ramp_sub |= _point_in_poly_grid(ee, nn, rp)
     # bank values are the RAW rim cells (the rim looks correct), so the
     # interpolated hole edge is continuous with the surrounding DGM at the
     # polygon boundary; the in-hole diffusion below smooths the interior
     bank_by_bin = {}
     for r, c in np.argwhere(bank):
-        bank_by_bin.setdefault(int(wbin[r, c]), []).append((float(s[r, c]), float(gsub[r, c])))
+        bank_by_bin.setdefault(int(wbin[r, c]), []).append(
+            (float(s[r, c]), float(gsub[r, c]), bool(ramp_sub[r, c]) if ramp_sub is not None else False))
     occ_by_bin = {}
-    for r, c in np.argwhere(inside):
+    for r, c in np.argwhere(mask):
         occ_by_bin.setdefault(int(wbin[r, c]), []).append((r, c))
-    all_bank = np.array(sorted((float(s[r, c]), float(gsub[r, c])) for r, c in np.argwhere(bank))) if bank.any() else None
+    all_bank = np.array(sorted((p[0], p[1]) for p in (q for cells in bank_by_bin.values() for q in cells))) if bank.any() else None
     TWIN = 2  # +/- bins along the cross axis: bank cells from a 5 m window smooth
               # the fill along the bridge too (no per-bin steps)
+    EPS = 3.0  # default: advance this far along the integration direction past the
+               # hole edge before taking boundary values, so cells aligned with the
+               # bridge edge (dune artifacts) are skipped and genuine ground is hit.
+               # Exception: where the hole edge touches a ramp, the value ON the
+               # bridge boundary is used instead, so the ramp stays connected.
+    mask_s = {}
+    for b, cells in occ_by_bin.items():
+        ss = [float(s[r, c]) for r, c in cells]
+        mask_s[b] = (min(ss), max(ss))
+
+    def side_banks(side_pts, edge, is_left):
+        if not side_pts:
+            return []
+        edge_pts = [p for p in side_pts if abs(p[0] - edge) <= EPS]
+        if any(p[2] for p in edge_pts):
+            return side_pts  # ramp on this side: use the boundary value as-is
+        adv = [p for p in side_pts if (p[0] < edge - EPS if is_left else p[0] > edge + EPS)]
+        return adv or side_pts  # ground beyond EPS; fall back to the edge if none
+
     filled = gsub.astype(np.float64).copy()
     for b, cells in occ_by_bin.items():
         pts = []
@@ -145,6 +208,17 @@ def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None):
             pts.extend(bank_by_bin.get(wb, []))
         pts = sorted(pts)
         if pts:
+            # hole s-extent over the TWIN bin window = the keep-out zone
+            lo, hi = np.inf, -np.inf
+            for wb in range(b - TWIN, b + TWIN + 1):
+                if wb in mask_s:
+                    lo = min(lo, mask_s[wb][0])
+                    hi = max(hi, mask_s[wb][1])
+            left = [p for p in pts if p[0] < lo]
+            right = [p for p in pts if p[0] > hi]
+            kept = side_banks(left, lo, True) + side_banks(right, hi, False)
+            if kept:
+                pts = kept
             dd = np.array([p[0] for p in pts])
             vv2 = np.array([p[1] for p in pts])
         elif all_bank is not None and len(all_bank):
@@ -157,7 +231,7 @@ def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None):
     # the bank values) so the interpolation is also smooth along the bin axis
     for _ in range(60):
         sm = uniform_filter(filled, size=3, mode='nearest')
-        filled = np.where(inside, sm, filled)
+        filled = np.where(mask, sm, filled)
     out = g.copy()
     out[r0:r1, c0:c1] = filled
     return occ, out
@@ -170,6 +244,11 @@ def main():
     nr, nc = h['nrows'], h['ncols']
     nodata = h['nodata']
     g = np.array(dgm, dtype=np.float64).reshape(nr, nc)
+    # DOM is needed to detect ramp areas (elevated DOM near a bridge) - where the
+    # hole edge touches a ramp, the boundary value ON the bridge outline is used
+    # (no EPS advance) so the ramp stays connected to the bridge
+    dom_base = base_in.replace('dgm', 'dom')
+    dh, dom = hf.load_grid(dom_base)
     osm = hf.dedupe_areas(hf.load_osm())
     bridges = []
     for f in osm['features']:
@@ -177,17 +256,32 @@ def main():
             layer = f['properties'].get('layer')
             for ring in hf.geojson_rings(f):
                 bridges.append((hf.project_ring(ring), layer))
+    bridge_polys_all = [p for p, _ in bridges]
+    ramp_polys = []
+    for f in osm['features']:
+        p = f['properties']
+        if f['geometry']['type'] not in ('Polygon', 'GeometryCollection'):
+            continue
+        for ring in hf.geojson_rings(f):
+            poly = hf.project_ring(ring)
+            if hf.area_is_ramp(poly, p, (h, dgm), (dh, dom), bridge_polys_all):
+                ramp_polys.append(poly)
+    print(f'ramp areas detected: {len(ramp_polys)}')
 
     u = g.copy()
     occ_all = np.zeros((nr, nc), dtype=bool)
     for poly, blayer in bridges:
+        # ramps touching THIS bridge polygon
+        touching = [rp for rp in ramp_polys
+                    if any(hf.point_in_poly(x, y, poly) for x, y in rp)
+                    or min(hf.dist_to_poly_edges(x, y, poly) for x, y in rp) <= hf.TOUCH_RADIUS]
         # interpolation direction = orthogonal to the bridge's AVERAGE tangent
         # (2D problem: mask the bridge area, interpolate the hole across it)
-        occ, filled = fill_poly(g, h, poly, osm, bridge_layer=blayer)
+        occ, filled = fill_poly(g, h, poly, osm, bridge_layer=blayer, ramp_polys=touching)
         occ_all |= occ
         u[occ] = filled[occ]
 
-    hole = occ_all & (g != nodata)
+    hole = occ_all & (g != nodata)  # occ_all = bridge polygons + BRIDGE_BUFFER
     # metrics: smoothness inside the hole + boundary continuity
     jumps = []
     for r, c in np.argwhere(hole):
@@ -204,7 +298,7 @@ def main():
                 bjump = max(bjump, abs(u[r, c] - g[rr, cc]))
     diff = u[hole] - g[hole]
     metrics = {
-        'method': 'mask bridge area + interpolate orthogonal to the bridge average tangent: tangent from the main connections (road/rail lines touching the polygon in 2D with the same layer tag as the bridge, start/end extreme points; PCA fallback); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (bank from +/-2 bins), then 60x in-hole 3x3 diffusion with the rim fixed',
+        'method': 'mask bridge area (polygon + BRIDGE_BUFFER) + interpolate orthogonal to the bridge average tangent: tangent from the main connections (road/rail lines touching the polygon in 2D with the same layer tag as the bridge, start/end extreme points; PCA fallback); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (banks from +/-2 bins); bank values default to EPS=3 m beyond the hole edge along the integration axis (genuine ground, not edge-aligned artifact cells) unless the edge touches a ramp area, where the value on the bridge boundary is used so the ramp stays connected; then 60x in-hole 3x3 diffusion with the rim fixed',
         'hole_cells': int(hole.sum()),
         'max_adjacent_jump_inside_hole_m': round(jumps[-1], 4) if jumps else 0.0,
         'p99_adjacent_jump_inside_hole_m': round(jumps[int(0.99 * (len(jumps) - 1))], 4) if jumps else 0.0,

@@ -167,21 +167,24 @@ class TestCanyonGround(unittest.TestCase):
         poly = hf.project_ring(hf.geojson_rings(f)[0])
         h = self.h
         nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+        # the masked hole for THIS bridge = polygon + BRIDGE_BUFFER (same mask as
+        # tools/harmonize_ground.py); the rim = unchanged cells just outside it
+        def in_mask(e, n):
+            return hf.point_in_poly(e, n, poly) or hf.dist_to_poly_edges(e, n, poly) <= hf.BRIDGE_BUFFER
         inside, rim = [], []
         for row in range(nr):
             for col in range(nc):
                 e = h['origin_x'] + (col + 0.5) * cs
                 n = h['origin_y'] + (row + 0.5) * cs
-                if hf.point_in_poly(e, n, poly):
+                if in_mask(e, n):
                     inside.append(self.u[row * nc + col])
                 elif abs(self.u[row * nc + col] - self.raw[row * nc + col]) < 1e-6:
-                    # unchanged cell adjacent to the polygon = rim
                     for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                         rr, cc = row + dr, col + dc
                         if 0 <= rr < nr and 0 <= cc < nc:
                             ee = h['origin_x'] + (cc + 0.5) * cs
                             nn = h['origin_y'] + (rr + 0.5) * cs
-                            if hf.point_in_poly(ee, nn, poly):
+                            if in_mask(ee, nn):
                                 rim.append(self.raw[row * nc + col])
                                 break
         self.assertGreater(len(inside), 1000)
@@ -267,23 +270,26 @@ class TestRegionGrids(unittest.TestCase):
         poly = hf.project_ring(hf.geojson_rings(f)[0])
         h = self.dgm_h
         nc, nr, cs = h['ncols'], h['nrows'], h['cellsize']
+        # the masked hole for THIS bridge = polygon + BRIDGE_BUFFER (same mask as
+        # tools/harmonize_ground.py); the rim = unchanged cells just outside it
+        def in_mask(e, n):
+            return hf.point_in_poly(e, n, poly) or hf.dist_to_poly_edges(e, n, poly) <= hf.BRIDGE_BUFFER
+        hole = set(i for i in range(len(u)) if g[i] != u[i])
         inside, rim = [], []
         for row in range(nr):
             n = h['origin_y'] + (row + 0.5) * cs
             for col in range(nc):
                 e = h['origin_x'] + (col + 0.5) * cs
                 i = row * nc + col
-                if hf.point_in_poly(e, n, poly):
+                if in_mask(e, n):
                     inside.append((i, u[i], g[i]))
-                elif g[i] == u[i]:
+                elif i not in hole:
                     for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                         rr, cc = row + dr, col + dc
-                        if 0 <= rr < nr and 0 <= cc < nc:
-                            ee = h['origin_x'] + (cc + 0.5) * cs
-                            nn = h['origin_y'] + (rr + 0.5) * cs
-                            if hf.point_in_poly(ee, nn, poly):
-                                rim.append(g[i])
-                                break
+                        if 0 <= rr < nr and 0 <= cc < nc and in_mask(h['origin_x'] + (cc + 0.5) * cs,
+                                                                     h['origin_y'] + (rr + 0.5) * cs):
+                            rim.append(g[i])
+                            break
         self.assertGreater(len(inside), 1000)
         self.assertGreater(len(rim), 100)
         import statistics
@@ -297,15 +303,16 @@ class TestRegionGrids(unittest.TestCase):
             for col in range(nc):
                 e = h['origin_x'] + (col + 0.5) * cs
                 n = h['origin_y'] + (row + 0.5) * cs
-                if not hf.point_in_poly(e, n, poly):
+                i = row * nc + col
+                if not in_mask(e, n):
                     continue
                 for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                     rr, cc = row + dr, col + dc
                     if 0 <= rr < nr and 0 <= cc < nc:
                         ee = h['origin_x'] + (cc + 0.5) * cs
                         nn = h['origin_y'] + (rr + 0.5) * cs
-                        if not hf.point_in_poly(ee, nn, poly) and g[rr * nc + cc] == u[rr * nc + cc]:
-                            jumps.append(abs(u[row * nc + col] - g[rr * nc + cc]))
+                        if not in_mask(ee, nn) and g[rr * nc + cc] == u[rr * nc + cc]:
+                            jumps.append(abs(u[i] - g[rr * nc + cc]))
         jumps.sort()
         self.assertGreater(len(jumps), 100)
         # the polygon edge can cross real terrain gradients (at the cutting edge

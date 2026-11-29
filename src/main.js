@@ -323,19 +323,24 @@ function wireUi() {
     // overwrite below (the canyon fill must know where the bridges are)
     bridgePolys = buildBridgePolys(osm);
     // DOM-filtered everywhere at ground level, EXCEPT under bridge footprints:
-    // there the canyon-filled (rim-interpolated) DGM is used instead of the deck
+    // there the canyon-filled (rim-interpolated) DGM is used instead of the deck.
+    // The mask is the bridge polygon + BRIDGE_BUFFER (inBridgeMask, the same mask
+    // the canyon grid and the under-bridge feature assignment use), so the ground
+    // field is masked over the whole bridge area and the boundary values come from
+    // outside it - rim cells aligned with the polygon would recreate the deck height
     const domfGround = { header: dom.header, values: new Float32Array(cnnHeight.values) };
     for (const poly of bridgePolys) {
       const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
-      const c0 = Math.max(0, Math.floor((Math.min(...xs) + ORIGIN[0] - dom.header.origin_x) / dom.header.cellsize - 0.5));
-      const c1 = Math.min(dom.header.ncols - 1, Math.ceil((Math.max(...xs) + ORIGIN[0] - dom.header.origin_x) / dom.header.cellsize - 0.5));
-      const r0 = Math.max(0, Math.floor((ORIGIN[1] - Math.max(...zs) - dom.header.origin_y) / dom.header.cellsize - 0.5));
-      const r1 = Math.min(dom.header.nrows - 1, Math.ceil((ORIGIN[1] - Math.min(...zs) - dom.header.origin_y) / dom.header.cellsize - 0.5));
+      const pad = Math.ceil(2.5 / dom.header.cellsize) + 1; // cover the BRIDGE_BUFFER around the polygon
+      const c0 = Math.max(0, Math.floor((Math.min(...xs) + ORIGIN[0] - dom.header.origin_x) / dom.header.cellsize - 0.5) - pad);
+      const c1 = Math.min(dom.header.ncols - 1, Math.ceil((Math.max(...xs) + ORIGIN[0] - dom.header.origin_x) / dom.header.cellsize - 0.5) + pad);
+      const r0 = Math.max(0, Math.floor((ORIGIN[1] - Math.max(...zs) - dom.header.origin_y) / dom.header.cellsize - 0.5) - pad);
+      const r1 = Math.min(dom.header.nrows - 1, Math.ceil((ORIGIN[1] - Math.min(...zs) - dom.header.origin_y) / dom.header.cellsize - 0.5) + pad);
       for (let row = r0; row <= r1; row++) {
         const n = dom.header.origin_y + (row + 0.5) * dom.header.cellsize;
         for (let col = c0; col <= c1; col++) {
           const e = dom.header.origin_x + (col + 0.5) * dom.header.cellsize;
-          if (pointInPoly(e - ORIGIN[0], ORIGIN[1] - n, poly)) {
+          if (inBridgeMask(e - ORIGIN[0], ORIGIN[1] - n, bridgePolys)) {
             domfGround.values[row * dom.header.ncols + col] = dgmH.values[row * dom.header.ncols + col];
           }
         }

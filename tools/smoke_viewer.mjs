@@ -159,15 +159,17 @@ if (holeBad > 0) fail0.push(`canyon-filled DGM has ${holeBad} nodata cells insid
 const domfGroundVals = new Float32Array(cnnVals);
 for (const poly of bridgePolys) {
   const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
-  const c0 = Math.max(0, Math.floor((Math.min(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5));
-  const c1 = Math.min(domH.ncols - 1, Math.ceil((Math.max(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5));
-  const r0 = Math.max(0, Math.floor((osm3d.ORIGIN[1] - Math.max(...zs) - domH.origin_y) / domH.cellsize - 0.5));
-  const r1 = Math.min(domH.nrows - 1, Math.ceil((osm3d.ORIGIN[1] - Math.min(...zs) - domH.origin_y) / domH.cellsize - 0.5));
+  const pad = Math.ceil(2.5 / domH.cellsize) + 1;
+  const c0 = Math.max(0, Math.floor((Math.min(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5) - pad);
+  const c1 = Math.min(domH.ncols - 1, Math.ceil((Math.max(...xs) + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5) + pad);
+  const r0 = Math.max(0, Math.floor((osm3d.ORIGIN[1] - Math.max(...zs) - domH.origin_y) / domH.cellsize - 0.5) - pad);
+  const r1 = Math.min(domH.nrows - 1, Math.ceil((osm3d.ORIGIN[1] - Math.min(...zs) - domH.origin_y) / domH.cellsize - 0.5) + pad);
   for (let row = r0; row <= r1; row++) {
     const n = domH.origin_y + (row + 0.5) * domH.cellsize;
     for (let col = c0; col <= c1; col++) {
       const e = domH.origin_x + (col + 0.5) * domH.cellsize;
-      if (osm3d.pointInPoly(e - osm3d.ORIGIN[0], osm3d.ORIGIN[1] - n, poly)) {
+      // same mask as src/main.js: bridge polygon + BRIDGE_BUFFER
+      if (osm3d.inBridgeMask(e - osm3d.ORIGIN[0], osm3d.ORIGIN[1] - n, bridgePolys)) {
         domfGroundVals[row * domH.ncols + col] = harmVals[row * domH.ncols + col];
       }
     }
@@ -207,6 +209,53 @@ function groundYAt(e, n) {
   const bdeck = deckMed[bridgePolys.findIndex(p => p.length && osm3d.pointInPoly(bcx, bcz, p))] ?? Math.max(...deckMed);
   const bgy = groundYAt(bcx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - bcz);
   if (!(bgy < bdeck - 2.0)) fail0.push(`ground under the bridge must be the canyon ground, not the deck: groundY ${bgy} vs deck ${bdeck}`);
+}
+// test ALONG the motorways and railway tracks: every motorway/railway vertex and
+// segment midpoint inside a bridge footprint must render at the canyon ground
+// (below) or snap to the deck (layer=1 / bridge=yes); the ground mesh must sit
+// below the feature
+{
+  const harmS = makeSampler(harmH, harmVals);
+  const assignUb = osm3d.makeHeightAssigner(dgmS, domS, domfS, bridgePolys, deckMed, maskFn, harmS);
+  let nBelow = 0, nDeck = 0, badUb = 0;
+  const checkPt = (e, n, p, kind) => {
+    const x = e - osm3d.ORIGIN[0], z = osm3d.ORIGIN[1] - n;
+    const pi = bridgePolys.findIndex(poly => osm3d.pointInPoly(x, z, poly));
+    if (pi < 0) return;
+    const a = assignUb(e, n, p, null, null, kind);
+    const canyon = harmS(e, n);
+    const deck = deckMed[pi];
+    const gy = groundYAt(e, n);
+    const isDeck = p.bridge === 'yes' || String(p.layer) === '1';
+    if (isDeck) { nDeck++; if (Math.abs(a.height - deck) > 1.5) badUb++; }
+    else {
+      nBelow++;
+      if (a.onBridge || Math.abs(a.height - canyon) > 1.0 || gy > a.height || gy > canyon + 0.01) badUb++;
+    }
+  };
+  for (const f of osm.features) {
+    const p = f.properties;
+    const isMw = p.highway === 'motorway' || p.highway === 'motorway_link'
+      || p['area:highway'] === 'motorway' || p['area:highway'] === 'motorway_link';
+    const isRail = !!p.railway;
+    if (!isMw && !isRail) continue;
+    if (p.tunnel !== undefined && p.tunnel !== null && String(p.tunnel) !== 'no') continue;
+    if (p.access === 'private') continue;
+    const kind = f.geometry.type === 'LineString' ? 'line' : 'area';
+    const coords = f.geometry.type === 'LineString' ? f.geometry.coordinates
+      : (f.geometry.type === 'Polygon' ? f.geometry.coordinates[0]
+      : (f.geometry.geometries || []).filter(g => g.type === 'Polygon').flatMap(g => g.coordinates[0]));
+    const pts = coords.map(([lon, lat]) => wgs84ToUtm33(lat, lon));
+    for (const [e, n] of pts) checkPt(e, n, p, kind);
+    if (f.geometry.type === 'LineString') {
+      // also sample along the segments, not just at vertices
+      for (let i = 0; i + 1 < pts.length; i++) {
+        checkPt((pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2, p, kind);
+      }
+    }
+  }
+  if (nBelow < 50) fail0.push(`too few under-bridge motorway/railway sample points to verify (${nBelow})`);
+  if (badUb > 0) fail0.push(`under-bridge motorways/railways not at ground level: ${badUb} of ${nDeck + nBelow} samples bad (below ${nBelow}, deck ${nDeck})`);
 }
 if (!(cnnMin > 20 && cnnMax < 120)) fail0.push(`CNN elevation range implausible: ${cnnMin}..${cnnMax}`);
 const lamp = objs.features.find(f => {
