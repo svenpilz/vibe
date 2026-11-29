@@ -42,8 +42,9 @@ bridge area inside its own bridge polygon). Overlay
 image: `data/raw/topdown_dom_overlay.png` (DOM height colors + all OSM elements;
 flagged vertices in red).
 
-Controls (Google Earth style, three.js `OrbitControls` defaults): **left-drag
-orbit, right-drag pan, wheel zoom**. Panel: terrain toggle (off by default —
+Controls (Google Earth style, three.js `OrbitControls` with the MapControls
+button mapping): **wheel zooms at the cursor, left-drag pans in the ground
+plane, right-drag rotates around the point under the cursor**. Panel: terrain toggle (off by default —
 light-gray background; optional DGM / DOM / DOM-filtered / top-hat / CNN-target
 terrain mesh), height-color mode (official palette), area/line toggles; hover
 shows DGM/DOM at the cursor when the terrain is visible.
@@ -386,9 +387,12 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    scene — so coincident polygons no longer z-fight/double at ground level. Bridge
    polygons are never dropped.
 7. **Viewer.** Static page (no build step), three.js vendored locally.
-   **Mouse controls = Google Earth style**, i.e. three.js `OrbitControls`
-   defaults: left-drag orbits/rotates around the target, right-drag pans,
-   mouse wheel zooms (dolly); middle-drag pans as well. Terrain radio: off /
+   **Mouse controls = Google Earth style**: three.js `OrbitControls` with the
+   MapControls button mapping (`LEFT: PAN, RIGHT: ROTATE`,
+   `screenSpacePanning = false`, `zoomToCursor = true`) — the wheel zooms at
+   the cursor, left-drag pans in the ground plane, right-drag orbits around
+   the point under the cursor (a raycast on right-button-down sets the orbit
+   target); middle-drag dollies. Terrain radio: off /
    DGM / DOM / **DOM filtered (CNN elevations)** / **DOM top-hat**
    (SOTA morphological filter) / **CNN training target** — the filtered views
    show the cleaned surface in height colors (filtered cells are filled with

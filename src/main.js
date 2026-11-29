@@ -30,6 +30,9 @@ camera.position.set(-260, 220, -320);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 50, 0);
 controls.enableDamping = true;
+controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+controls.screenSpacePanning = false;
+controls.zoomToCursor = true;
 controls.addEventListener('change', scheduleVisibility);
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
@@ -314,6 +317,20 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   const dgm = samplers.dgm(e, n);
   const dom = samplers.dom(e, n);
   readoutEl.textContent = `E ${e.toFixed(1)} N ${n.toFixed(1)} | DGM ${dgm.toFixed(2)} m | DOM ${dom.toFixed(2)} m | Δ ${(dom - dgm).toFixed(2)} m`;
+});
+renderer.domElement.addEventListener('contextmenu', (ev) => ev.preventDefault());
+renderer.domElement.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 2) return;
+  pointer.x = (ev.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(ev.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObjects([terrainMesh, groundMesh, osmGroup].filter(Boolean), true)[0];
+  if (hit) {
+    controls.target.copy(hit.point);
+    return;
+  }
+  const p = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -controls.target.y), new THREE.Vector3());
+  if (p) controls.target.copy(p);
 });
 
 function wireUi() {
