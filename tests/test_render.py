@@ -419,8 +419,9 @@ class TestSampler(unittest.TestCase):
                       main_js, 'viewer must pass the road-area ground mask to buildFeatureHeightGrid')
         self.assertIn('buildGroundMesh(grids.domf, bmask, featH, roadGround)',
                       main_js, 'viewer must pass the road-area ground mask to buildGroundMesh')
-        self.assertIn('const bldRings = bldFeats.map(([, ring]) => ring);', main_js,
-                      'ground cutout must cover ALL building footprints incl. has_parts parents (way/118555610)')
+        self.assertIn('const bldRings = bldFeats.filter(([f]) => !isRoofType(f.properties)).map(([, ring]) => ring);', main_js,
+                      'ground cutout must cover ALL building footprints incl. has_parts parents (way/118555610), '
+                      'except building=roof (hovering slabs keep the ground below them)')
         self.assertIn('rasterizePolysMask(dom.header, bldRings, clearPolys)', main_js,
                       'ground cutout covers all building footprints but keeps the building-passage corridors')
         self.assertIn('roadGround[i] = 1', osm3d_js,
@@ -441,10 +442,10 @@ class TestSampler(unittest.TestCase):
             smoke_js = f.read()
         self.assertIn("tunnel === 'building_passage'", main_js, 'viewer must collect building_passage ways')
         self.assertIn('passageCutouts(passageWays, ring)', main_js)
-        self.assertIn('buildBuildingGeometry(ring, roof, base, cuts)', main_js,
-                      'prisms must receive the passage cutouts')
+        self.assertIn('buildBuildingGeometry(ring, roof, base, hover ? [] : cuts, hover)', main_js,
+                      'prisms must receive the passage cutouts (building=roof slabs hover instead: no cutouts)')
         self.assertIn('export function passageCutouts', osm3d_js)
-        self.assertIn('export function buildBuildingGeometry(ringLocal, roofH, baseH, cutouts = [])', osm3d_js)
+        self.assertIn('export function buildBuildingGeometry(ringLocal, roofH, baseH, cutouts = [], hover = false)', osm3d_js)
         self.assertIn("props.tunnel !== 'no' && !passage", osm3d_js,
                       'renderable() must skip tunnels except building_passage')
         self.assertIn('!isBuildingPassage(props)', osm3d_js,

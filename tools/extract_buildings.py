@@ -15,7 +15,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(REPO, 'data')
 RAW = os.path.join(DATA, 'raw')
 
-KEEP_TAGS = ('height', 'min_level', 'building:levels', 'roof:shape', 'addr:street', 'building')
+KEEP_TAGS = ('height', 'min_level', 'building:levels', 'roof:shape', 'addr:street', 'building',
+             'amenity', 'shelter_type')  # amenity/shelter_type: detect bus shelters (building=yes + amenity=shelter) for the height-limited type fallback in the viewer
 
 
 def main():

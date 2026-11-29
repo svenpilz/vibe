@@ -214,6 +214,9 @@ const gTris = groundGeo.getIndex().count / 3;
 if (!(gTris < fullTris * 1.5 && gTris > fullTris * 0.5)) fail0.push(`ground mesh cutout wrong: ${gTris}/${fullTris} tris`);
 const bg = osm3d.buildBuildingGeometry(bldRings[0], 60, 45);
 if (!bg[0] || !bg[1] || bg[0].getIndex().count === 0 || bg[1].getIndex().count === 0) fail0.push('building geometry empty');
+const rg = osm3d.buildBuildingGeometry(bldRings[0], 50, 45, [], true);
+rg[1].computeBoundingBox();
+if (!(rg[1].boundingBox.min.y > 49)) fail0.push('building=roof must hover as a slab: skirt must not reach the ground');
 const gp = groundGeo.getAttribute('position');
 if (!(roadGround[0] ? gp.getY(0) <= cnnVals[0] + 1e-6 : gp.getY(0) < cnnVals[0])) fail0.push('ground layer must sit below the filtered-DOM surface (no z-fighting)');
 // regression (way/344256561, way/133988508): on cells of road areas that are
@@ -530,13 +533,20 @@ if (!osm3d.renderable({ highway: 'footway', footway: 'sidewalk' })) fail.push('h
 if (osm3d.roofHeightWithFallback(45.2, 45.0, { 'building:levels': '4' }) !== 57.0) fail.push('levels fallback wrong');
 if (osm3d.roofHeightWithFallback(52.0, 45.0, { 'building:levels': '4' }) !== 52.0) fail.push('DOM roof must win when >= 3 m above base');
 if (osm3d.roofHeightWithFallback(null, 45.0, {}) !== 54.0) fail.push('default 3-level fallback wrong');
-// height-limited outbuildings fall back to researched typical heights (~one level)
+// height-limited outbuildings: researched typical heights (~one level), capped
+// even for DOM roofs / explicit tags (they are one-level, height-limited structures)
 if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'garage' }) !== 48.0) fail.push('garage fallback must be ~3 m');
 if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'garages' }) !== 48.0) fail.push('garage-row fallback must be ~3 m');
 if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'shed' }) !== 47.5) fail.push('shed fallback must be ~2.5 m');
 if (osm3d.roofHeightWithFallback(null, 45.0, { amenity: 'shelter', shelter_type: 'public_transport' }) !== 47.5) fail.push('bus shelter fallback must be ~2.5 m');
-if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'garage', height: '4.5' }) !== 49.5) fail.push('explicit height tag must win over the type default');
-if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'shed', 'building:levels': '1' }) !== 48.0) fail.push('explicit levels must win over the type default');
+if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'yes', amenity: 'shelter' }) !== 47.5) fail.push('shelter detection must work via amenity tag on building=yes');
+if (osm3d.roofHeightWithFallback(52.0, 45.0, { amenity: 'shelter', shelter_type: 'public_transport' }) !== 47.5) fail.push('bus shelter DOM roof must be capped at ~2.5 m');
+if (osm3d.roofHeightWithFallback(52.0, 45.0, { building: 'garage' }) !== 48.0) fail.push('garage DOM roof must be capped at ~3 m');
+if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'garage', height: '4.5' }) !== 48.0) fail.push('garage height tag must be capped at ~3 m');
+if (osm3d.roofHeightWithFallback(52.0, 45.0, { building: 'apartments' }) !== 52.0) fail.push('normal buildings must not be capped');
+// building=roof hovers over the layer below (ground if there are no other features)
+if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'roof' }) !== 47.5) fail.push('building=roof fallback must hover ~2.5 m above ground');
+if (osm3d.roofHeightWithFallback(52.0, 45.0, { building: 'roof' }) !== 52.0) fail.push('building=roof DOM height must not be capped (may sit on a taller building)');
 if (nArea !== expectedAreas) fail.push(`areas ${nArea} != ${expectedAreas} after dedupe`);
 if (dropped < 10) fail.push(`dedupe dropped only ${dropped} coincident area polygons`);
 if (renderFeatures.some(f => f.properties.osm_id === 1115383773)) fail.push('known duplicate area 1115383773 not deduped');

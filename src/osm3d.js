@@ -70,12 +70,24 @@ export function renderable(props) {
 // the building maps to ground level there (domRoof - base < MIN_ROOF_M) - then it
 // was built after the DOM was captured and we fall back to a heuristic height
 // from OSM building:levels (levels x 3 m; height tag; researched typical height
-// for height-limited types - garage/garages 3 m, shed 2.5 m, bus shelter 2.5 m -
-// else 3 levels)
+// for height-limited types - garage/garages 3 m, shed 2.5 m, bus shelter 2.5 m;
+// building=roof hovers 2.5 m over the layer below - ground if no other features -
+// else 3 levels). Height-limited types (bus shelters are building=yes +
+// amenity=shelter/shelter_type) are capped at their typical height, DOM outliers
+// included - they are one-level structures
 export const MIN_ROOF_M = 3.0;
 export const LOW_TYPE_HEIGHT_M = { garage: 3.0, garages: 3.0, shed: 2.5, shelter: 2.5 };
+export const ROOF_HOVER_FALLBACK_M = 2.5; // standard carport clear height 2.1-2.5 m
+function buildingTypeOf(props) {
+  if (props.amenity === 'shelter' || props.shelter_type) return 'shelter';
+  return String(props.building ?? props['building:part'] ?? '').toLowerCase();
+}
 export function roofHeightWithFallback(domRoof, base, props) {
-  if (domRoof !== null && domRoof !== undefined && domRoof - base >= MIN_ROOF_M) return domRoof;
+  const t = buildingTypeOf(props);
+  const cap = LOW_TYPE_HEIGHT_M[t] ? base + LOW_TYPE_HEIGHT_M[t] : null;
+  if (domRoof !== null && domRoof !== undefined && domRoof - base >= MIN_ROOF_M) {
+    return cap !== null ? Math.min(domRoof, cap) : domRoof;
+  }
   let h = null;
   const lv = parseFloat(props['building:levels']);
   if (Number.isFinite(lv) && lv > 0) h = lv * 3.0;
@@ -83,12 +95,9 @@ export function roofHeightWithFallback(domRoof, base, props) {
     const hh = parseFloat(props.height);
     if (Number.isFinite(hh) && hh > 0) h = hh;
   }
-  if (h === null) {
-    const t = String(props.building ?? props['building:part']
-      ?? (props.amenity === 'shelter' || props.shelter_type ? 'shelter' : '')).toLowerCase();
-    h = LOW_TYPE_HEIGHT_M[t] ?? 9.0;
-  }
-  return base + h;
+  if (h === null) h = LOW_TYPE_HEIGHT_M[t] ?? (t === 'roof' ? ROOF_HOVER_FALLBACK_M : 9.0);
+  const roof = base + h;
+  return cap !== null ? Math.min(roof, cap) : roof;
 }
 
 export function ringsOf(feature) {
@@ -1101,18 +1110,22 @@ function edgeCutTop(cuts, a, b) {
   return null;
 }
 
-export function buildBuildingGeometry(ringLocal, roofH, baseH, cutouts = []) {
+export function buildBuildingGeometry(ringLocal, roofH, baseH, cutouts = [], hover = false) {
   // extruded OSM building: flat roof at the DOM-derived height, walls down to the
   // ground. cutouts (tunnel=building_passage): a passage-shaped hole from ground
   // level (baseH) up to cut.top, running along the way tangent (cut.dx/cut.dz)
   // with half-width cut.halfW. The footprint is split along each corridor into
   // side pieces (solid base..roof; on the cut edges the walls stop at the
   // passage top) plus a lintel piece over the corridor (solid top..roof; its
-  // underside is the passage ceiling)
+  // underside is the passage ceiling).
+  // hover=true (building=roof): a hovering slab - no cutouts, and the piece
+  // bottom is a 0.25 m skirt under the roof instead of baseH, so the roof
+  // hovers over the layer below (ground if there are no other features)
+  if (hover) cutouts = [];
   let contour = ringLocal;
   if (contour.length > 1 && contour[0][0] === contour[contour.length - 1][0]
       && contour[0][1] === contour[contour.length - 1][1]) contour = contour.slice(0, -1);
-  let pieces = [{ poly: contour, bottom: baseH, cuts: [] }];
+  let pieces = [{ poly: contour, bottom: hover ? roofH - 0.25 : baseH, cuts: [] }];
   for (const c of cutouts) {
     const top = Math.min(c.top, roofH);
     if (top <= baseH + 1e-6) continue;
@@ -1134,6 +1147,7 @@ export function buildBuildingGeometry(ringLocal, roofH, baseH, cutouts = []) {
       // top >= roofH: the passage is open to the roof, no lintel piece
     }
     pieces = next;
+
   }
   const topPos = [], topCol = [], topIdx = [];
   const ceilPos = [], ceilCol = [], ceilIdx = [];

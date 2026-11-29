@@ -491,10 +491,13 @@ function wireUi() {
       .filter(([, ring]) => inGrid(ring));
     const isPart = ([f]) => !!f.properties.building_part;
     const hasParts = ([f]) => !!f.properties.has_parts;
+    const isRoofType = (p) => (p.building ?? p['building_part']) === 'roof';
     const renderFeats = bldFeats.filter((bf) => isPart(bf) || !hasParts(bf));
     // the ground cutout covers ALL building footprints - incl. has_parts
-    // parents, whose parts need not tile the whole parent
-    const bldRings = bldFeats.map(([, ring]) => ring);
+    // parents, whose parts need not tile the whole parent - EXCEPT building=roof:
+    // those slabs hover over the layer below (ground if there are no other
+    // features), so the ground stays under them
+    const bldRings = bldFeats.filter(([f]) => !isRoofType(f.properties)).map(([, ring]) => ring);
     // tunnel=building_passage ways pass through buildings at ground level: they
     // render on the ground, and every building they cross gets a cutout starting
     // at ground level, along the way tangent (passageCutouts in src/osm3d.js)
@@ -611,7 +614,9 @@ function wireUi() {
       // (way height tag, else the default), clamped to the roof
       const cuts = (bldCuts.get(f) || [])
         .map((c) => ({ ...c, top: Math.min(base + passageHeightM(c.props), roof) }));
-      for (const g of buildBuildingGeometry(ring, roof, base, cuts)) {
+      // building=roof: hovering slab (no passage cutouts, thin skirt not walls)
+      const hover = isRoofType(f.properties);
+      for (const g of buildBuildingGeometry(ring, roof, base, hover ? [] : cuts, hover)) {
         const m = new THREE.Mesh(g, bldMat);
         m.renderOrder = 4;
         scene.add(m);

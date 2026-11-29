@@ -377,7 +377,18 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    flat roof / eaves ≤ 2.5 m), `building=shed` ≈ **2.5 m** (typical garden-shed
    ridge 2–2.5 m, 2.5 m planning cap), bus shelters (`amenity=shelter` /
    `shelter_type=public_transport`) ≈ **2.5 m** (regulatory minimum headroom
-   2.2 m under the eaves, roof ≈ 2.4–2.5 m). Validated
+   2.2 m under the eaves, roof ≈ 2.4–2.5 m). Their rendered height is **capped**
+   at the typical value (DOM outliers included, since they are height-limited);
+   `amenity`/`shelter_type` are kept in the buildings extract
+   (`tools/extract_buildings.py`) so shelters — mapped as `building=yes` +
+   `amenity=shelter` — are detected. Verified on the data: all 41 shelter
+   features in the extract render at exactly base + 2.5 m. `building=roof`
+   renders as a **hovering slab** (thin skirt, no walls to the ground — its
+   footprint is not cut out of the ground layer) at its DOM height, or 2.5 m
+   above the layer below when the DOM is inconclusive — ground if there are no
+   other features (standard carport clear height 2.1–2.5 m). Verified: all 84
+   rendered roof features hover above the ground (77 DOM-driven, 7 fallback
+   at +2.5 m). Validated
    against OSM `building:levels` (`levels×3 m` underestimates by ~5 m median
    since it misses roofs/attics; the DOM height is the measured value — see
    `test_building_heights_from_elevation_data`).
