@@ -10,6 +10,11 @@ import {
 } from './osm3d.js';
 
 const statusEl = document.getElementById('status');
+const splashEl = document.getElementById('splash');
+const splashMsgEl = document.getElementById('splashMsg');
+const tick = () => new Promise((r) => setTimeout(r, 30)); // let the splash paint between phases
+function setSplash(msg) { if (splashMsgEl) splashMsgEl.textContent = msg; }
+function hideSplash() { if (splashEl) splashEl.classList.add('hidden'); }
 const readoutEl = document.getElementById('readout');
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -237,7 +242,11 @@ function refreshTerrain() {
   scene.add(terrainMesh);
 }
 
-function rebuildOsm() {
+let rebuilding = false;
+let rebuildAgain = false;
+async function rebuildOsm() {
+  if (rebuilding) { rebuildAgain = true; return; }
+  rebuilding = true;
   scene.remove(osmGroup);
   osmGroup = new THREE.Group();
   let nAreas = 0;
@@ -245,7 +254,12 @@ function rebuildOsm() {
   let nBridge = 0;
   const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, map: asphaltTexture });
   let nErrors = 0;
-  for (const f of renderFeatures) {
+  for (let fi = 0; fi < renderFeatures.length; fi++) {
+    const f = renderFeatures[fi];
+    if (fi % 400 === 0) {
+      setSplash(`building OSM geometry… ${fi}/${renderFeatures.length} features`);
+      await tick();
+    }
     const p = f.properties;
     if (!renderable(p)) continue; // no tunnels, no private ways
     const isArea = 'area:highway' in p || p['man_made'] === 'bridge' || ('railway' in p && f.geometry.type === 'Polygon');
@@ -273,6 +287,8 @@ function rebuildOsm() {
   scene.add(osmGroup);
   buildVisIndex();
   updateVisibility();
+  rebuilding = false;
+  if (rebuildAgain) { rebuildAgain = false; rebuildOsm(); }
   const terrainLabel = state.terrain === 'none' ? 'off'
     : state.terrain === 'domf' ? `DOM filtered - CNN elevations (height colors ${state.heightColors ? 'on' : 'off'})`
     : state.terrain === 'domth' ? `DOM top-hat (height colors ${state.heightColors ? 'on' : 'off'})`
@@ -330,6 +346,8 @@ function wireUi() {
 (async () => {
   try {
     wireUi();
+    setSplash('downloading data: DGM/DOM 1 m region grids, masks, CNN elevation grid, OSM extract, buildings…');
+    await tick();
     const [dgm, dgmH, dom, osmData, objData, bldData, learnedMask, tophatMask, protectedMask, vegMask, cnnHeight, trainTarget, lutDom, lutDgm] = await Promise.all([
       loadGrid('data/dgm_osm_region'),
       loadGrid('data/dgm_canyon_osm_region'),
@@ -351,6 +369,8 @@ function wireUi() {
     luts = { dom: makeLut(lutDom), dgm: makeLut(lutDgm) };
     osm = osmData;
     renderFeatures = dedupeAreas(osm.features);
+    setSplash('building the DOM object mask (street lamps, trees, vegetation)…');
+    await tick();
     const domMask = buildDomMask(objData, dom, dgm, protectedMask, vegMask);
     geomMaskGrid = { header: dom.header, values: domMask };
     learnedMaskGrid = learnedMask;
@@ -394,6 +414,8 @@ function wireUi() {
     // the canyon grid and the under-bridge feature assignment use), so the ground
     // field is masked over the whole bridge area and the boundary values come from
     // outside it - rim cells aligned with the polygon would recreate the deck height
+    setSplash('masking bridge footprints in the ground grid with the canyon-filled DGM…');
+    await tick();
     const domfGround = { header: dom.header, values: new Float32Array(cnnHeight.values) };
     for (const poly of bridgePolys) {
       const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
@@ -435,6 +457,8 @@ function wireUi() {
     });
     // per-cell minimum rendered feature height: the ground layer is clamped below
     // every feature, so roads/rails in a cutting are never covered by ground
+    setSplash('computing per-feature heights (ground is clamped below every feature)…');
+    await tick();
     const featH = buildFeatureHeightGrid(dom.header, renderFeatures, assign, assignOptsFn());
     // virtual placeholder ground (grass) with building holes; base = canyon-filled
     // DGM (bridge hole filled along the cut centerline, so no DGM artifacts under
@@ -457,6 +481,8 @@ function wireUi() {
     const renderFeats = bldFeats.filter((bf) => isPart(bf) || !hasParts(bf));
     const bldRings = renderFeats.map(([, ring]) => ring);
     const bmask = rasterizePolysMask(dom.header, bldRings);
+    setSplash('building the ground layer mesh (adaptive resolution)…');
+    await tick();
     groundMesh = new THREE.Mesh(
       buildGroundMesh(grids.domf, bmask, featH),  // ground layer from the DOM-filtered grid; grids.domf is canyon-filled under bridges; featH clamps it below every feature
       new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
@@ -479,13 +505,17 @@ function wireUi() {
         scene.add(m);
       }
     }
+    setSplash('building OSM geometry (areas, roads, rails, bridges, buildings)…');
+    await tick();
     refreshTerrain();
-    rebuildOsm();
+    await rebuildOsm();
+    hideSplash();
     renderer.setAnimationLoop(() => {
       controls.update();
       renderer.render(scene, camera);
     });
   } catch (err) {
+    setSplash(`failed: ${err.message} (serve the repo root, e.g. python3 -m http.server)`);
     statusEl.textContent = `failed: ${err.message} (serve the repo root, e.g. python3 -m http.server)`;
   }
 })();

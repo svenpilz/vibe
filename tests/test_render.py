@@ -397,6 +397,10 @@ class TestSampler(unittest.TestCase):
         self.assertNotIn('clearTimeout(visTimer)', main_js,
                          'visibility throttle must be a throttle, not a debounce - otherwise '
                          'culling only updates after the camera stops moving')
+        self.assertIn('id="splash"', idx, 'viewer must have a splash screen while loading')
+        self.assertIn('vibe-spin', idx, 'splash must have a spinning animation')
+        self.assertIn('setSplash(', main_js, 'load phases must be reported on the splash screen')
+        self.assertIn('hideSplash()', main_js, 'splash must be hidden when loading finished')
 
     def test_dedupe_coincident_area_polygons(self):
         deduped = hf.dedupe_areas(self.osm)
