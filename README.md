@@ -312,7 +312,13 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    embankments are visible in the ground layer — except under bridge
    footprints**, where the **canyon-filled (interpolated) DGM** is used instead
    of the deck (the viewer overwrites the bridge-footprint cells of the `domf`
-   grid with the canyon DGM before building the ground mesh). The
+   grid with the canyon DGM before building the ground mesh). On cells of
+   **road areas that are neither on nor below a bridge** the ground is pinned
+   to the DOM-filtered level (the per-feature clamp and the 3\u00d73 min filter
+   may not pull it lower): a ground-level road area on a slope — e.g. the
+   `motorway_link` way/344256561 or the area by way/133988508 — must never look
+   like a ramp; only ramps connected to bridges (and viaducts) are elevated in
+   the ground layer. The
    **canyon-filled DGM** (`data/dgm_canyon_*.` window + region variant,
    `tools/harmonize_ground.py`) — a 2D masked interpolation: the **bridge area
    is masked** in the elevation field (polygon + 2 m buffer, the same mask the
@@ -350,7 +356,10 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    object mask applied) — i.e. building heights come **from the elevation data,
    not from levels** — walls down to the local DGM. Buildings that have
    `building:part` ways render as **one prism per part** (each with its own DOM
-   roof height); the part footprints are cut out of the ground layer. If a
+   roof height); the cutout covers **all** building footprints — including
+   `has_parts` parents, whose parts need not tile the whole parent (e.g.
+   way/118555610), otherwise the ground slab at the DOM roof height would
+   cover the building. If a
    footprint maps to **ground level in the DOM** (< 3 m above the DGM base), the
    building was built after the DOM was captured — then a heuristic height from
    OSM `building:levels` (`levels×3 m`, else the `height` tag, else 3 levels =

@@ -403,6 +403,32 @@ class TestSampler(unittest.TestCase):
         self.assertIn('setSplash(', main_js, 'load phases must be reported on the splash screen')
         self.assertIn('hideSplash()', main_js, 'splash must be hidden when loading finished')
 
+    def test_ground_layer_road_area_rule_and_building_cutout_wiring(self):
+        # regression: way/344256561 (motorway_link, no ramp) and the area near
+        # way/133988508 must not look like ramps - on road areas that are neither
+        # on nor below a bridge the rendered ground must not be lower than the
+        # dom-filtered grid; building way/118555610 (has_parts parent whose parts
+        # do not tile it) must still be cut out of the ground layer
+        with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:
+            main_js = f.read()
+        with open(os.path.join(REPO, 'src', 'osm3d.js'), encoding='utf-8') as f:
+            osm3d_js = f.read()
+        with open(os.path.join(REPO, 'tools', 'smoke_viewer.mjs'), encoding='utf-8') as f:
+            smoke_js = f.read()
+        self.assertIn('buildFeatureHeightGrid(dom.header, renderFeatures, assign, assignOptsFn(), roadGround)',
+                      main_js, 'viewer must pass the road-area ground mask to buildFeatureHeightGrid')
+        self.assertIn('buildGroundMesh(grids.domf, bmask, featH, roadGround)',
+                      main_js, 'viewer must pass the road-area ground mask to buildGroundMesh')
+        self.assertIn('const bldRings = bldFeats.map(([, ring]) => ring);', main_js,
+                      'ground cutout must cover ALL building footprints incl. has_parts parents (way/118555610)')
+        self.assertIn('rasterizePolysMask(dom.header, bldRings)', main_js)
+        self.assertIn('roadGround[i] = 1', osm3d_js,
+                      'buildFeatureHeightGrid must mark road-area cells not on/below bridges')
+        self.assertIn('gMin[i] < fvals[i] + GROUND_OFFSET', osm3d_js,
+                      'buildGroundMesh must not let the ground sink below domf on road-area cells')
+        for wid in ('344256561', '133988508', '118555610'):
+            self.assertIn(wid, smoke_js, f'smoke viewer must regression-check way/{wid}')
+
     def test_dedupe_coincident_area_polygons(self):
         deduped = hf.dedupe_areas(self.osm)
         areas = [f for f in deduped['features']

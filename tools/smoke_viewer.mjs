@@ -183,8 +183,9 @@ const featOpts = { colorFor: () => [0.5, 0.5, 0.5],
                      (e, n) => maskFn(e, n) || osm3d.inBridgeMask(e - osm3d.ORIGIN[0], osm3d.ORIGIN[1] - n, bridgePolys)),
                    bridgePolys, dgmAt: dgmS, domAt: domS, domGrid, maskFn,
                    domWindowMedianAt: (e, n) => osm3d.domWindowMedian(domS, e, n, 2, maskFn) };
-const featH = osm3d.buildFeatureHeightGrid(domH, renderFeatures, assign, featOpts);
-const groundGeo = osm3d.buildGroundMesh({ header: domH, values: domfGroundVals }, bmask, featH);
+const roadGround = new Uint8Array(domH.ncols * domH.nrows);
+const featH = osm3d.buildFeatureHeightGrid(domH, renderFeatures, assign, featOpts, roadGround);
+const groundGeo = osm3d.buildGroundMesh({ header: domH, values: domfGroundVals }, bmask, featH, roadGround);
 const gstep = domH.ncols * domH.nrows > 1000000 ? 2 : 1;
 const fullTris = (Math.ceil(domH.nrows / gstep) - 1) * (Math.ceil(domH.ncols / gstep) - 1) * 2;
 const gTris = groundGeo.getIndex().count / 3;
@@ -194,7 +195,57 @@ if (!(gTris < fullTris * 1.5 && gTris > fullTris * 0.5)) fail0.push(`ground mesh
 const bg = osm3d.buildBuildingGeometry(bldRings[0], 60, 45);
 if (!bg[0] || !bg[1] || bg[0].getIndex().count === 0 || bg[1].getIndex().count === 0) fail0.push('building geometry empty');
 const gp = groundGeo.getAttribute('position');
-if (!(gp.getY(0) < cnnVals[0])) fail0.push('ground layer must sit below the filtered-DOM surface (no z-fighting)');
+if (!(roadGround[0] ? gp.getY(0) <= cnnVals[0] + 1e-6 : gp.getY(0) < cnnVals[0])) fail0.push('ground layer must sit below the filtered-DOM surface (no z-fighting)');
+// regression (way/344256561, way/133988508): on cells of road areas that are
+// neither on nor below a bridge the rendered ground must NOT be lower than the
+// dom-filtered grid - otherwise a ground-level road on a slope looks like a ramp
+{
+  // vertex map of the actual ground mesh: cell index -> emitted y
+  const ox = domH.origin_x - osm3d.ORIGIN[0], oz = osm3d.ORIGIN[1] - domH.origin_y;
+  const vY = new Map();
+  for (let i = 0; i < gp.count; i++) {
+    const col = Math.round((gp.getX(i) - ox) / domH.cellsize - 0.5);
+    const row = Math.round((oz - gp.getZ(i)) / domH.cellsize - 0.5);
+    vY.set(row * domH.ncols + col, gp.getY(i));
+  }
+  let rgChecked = 0, rgBad = 0;
+  for (let i = 0; i < roadGround.length; i++) {
+    if (!roadGround[i] || domfGroundVals[i] === domH.nodata || !vY.has(i)) continue;
+    rgChecked++;
+    if (vY.get(i) < domfGroundVals[i] - 1e-3) rgBad++; // 1e-3 m: float32 eps at ~50 m is ~4e-6
+  }
+  if (rgChecked < 1000) fail0.push(`road-area ground mask too small to verify: ${rgChecked} emitted cells`);
+  if (rgBad > 0) fail0.push(`ground below dom-filtered on ${rgBad}/${rgChecked} road-area cells not on/below bridges`);
+  // the reported ways themselves: ground at their vertices must be at the
+  // dom-filtered level (within the line-stamp tolerance), not meters below
+  const cellIdx = (e, n) => {
+    const col = Math.min(Math.max(Math.floor((e - domH.origin_x) / domH.cellsize - 0.5), 0), domH.ncols - 1);
+    const row = Math.min(Math.max(Math.floor((n - domH.origin_y) / domH.cellsize - 0.5), 0), domH.nrows - 1);
+    return row * domH.ncols + col;
+  };
+  for (const wid of [344256561, 133988508]) {
+    const wf = osm.features.find((f) => f.properties.osm_id === wid);
+    if (!wf) { fail0.push(`way/${wid} not in extract`); continue; }
+    for (const [lon, lat] of wf.geometry.coordinates) {
+      const [e, n] = wgs84ToUtm33(lat, lon);
+      const i = cellIdx(e, n);
+      const ground = vY.get(i) ?? groundYAt(e, n);
+      if (ground < domfGroundVals[i] - 0.75) {
+        fail0.push(`way/${wid}: ground ${ground.toFixed(2)} is below dom-filtered ${domfGroundVals[i].toFixed(2)} at (${e.toFixed(1)},${n.toFixed(1)}) - road would look like a ramp`);
+      }
+    }
+  }
+  // building way/118555610 (has_parts parent with only a small roof part): its
+  // footprint must be cut out of the ground layer
+  const p118 = bld.features.find((f) => f.properties.osm_id === 118555610);
+  if (!p118) fail0.push('building way/118555610 not in buildings geojson');
+  else {
+    const ring118 = osm3d.projectRing(osm3d.ringsOf(p118)[0]);
+    const [cx, cz] = osm3d.polygonCentroid(ring118);
+    const i = cellIdx(cx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - cz);
+    if (!bmask[i]) fail0.push('building way/118555610 footprint not cut out of the ground layer (ground covers the building)');
+  }
+}
 // the ground layer comes from the DOM-filtered grid: the viaduct area
 // (way/1281699603) must be visible in it (elevated above the local DGM), while
 // under the Friedenauer bridge it must stay at the canyon ground, not the deck

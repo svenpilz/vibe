@@ -683,8 +683,13 @@ export function rasterizePolysMask(h, polysLocal) {
 
 // per-cell minimum rendered feature height (Infinity where no feature): the
 // ground layer is clamped to sit below every feature, so a road/rail running in
-// a cutting (DGM below the protected DOM surface) is never covered by ground
-export function buildFeatureHeightGrid(h, features, assign, opts) {
+// a cutting (DGM below the protected DOM surface) is never covered by ground.
+// If roadGround (Uint8Array, same size as the grid) is passed, it is filled with
+// 1 on cells of road areas that are neither on nor below a bridge (not
+// bridge/layer=1/ramp/viaduct, not inside the bridge mask, layer >= 0): there
+// the ground must not be lower than the dom-filtered grid, so a ground-level
+// road area on a slope never looks like a ramp
+export function buildFeatureHeightGrid(h, features, assign, opts, roadGround = null) {
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
   const fh = new Float32Array(nc * nr).fill(Infinity);
   const stamp = (e, n, hv, r) => {
@@ -715,12 +720,12 @@ export function buildFeatureHeightGrid(h, features, assign, opts) {
       : (f.geometry.geometries || []).filter(g => g.type === 'Polygon').flatMap(g => g.coordinates[0]));
     const r = isLine ? lineWidth(p) / 2 + 1.5 : 2.0;
     // mirror buildPolygonGeometry: same ramp detection + inset sample points
+    const isBridge = p['man_made'] === 'bridge';
+    const isL1 = String(p.layer) === '1';
     let ring = null, contour = null, ramp = false, am = null;
     if (isArea) {
       ring = ringOf(f);
       contour = ring.slice(0, ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length);
-      const isBridge = p['man_made'] === 'bridge';
-      const isL1 = String(p.layer) === '1';
       ramp = !isBridge && !isL1 && opts.bridgePolys && opts.dgmAt && opts.domWindowMedianAt
         ? areaIsRamp(contour, p, opts.dgmAt, opts.domWindowMedianAt, opts.bridgePolys)
           || (opts.domAt && opts.domGrid
@@ -766,6 +771,8 @@ export function buildFeatureHeightGrid(h, features, assign, opts) {
       // overwrite already keeps the ground below the under-bridge part)
       const ring = ringOf(f);
       const hmin = heightsOn.length ? Math.min(...heightsOn) : Math.min(...heights);
+      const layerNum = Number(p.layer);
+      const groundArea = !isBridge && !isL1 && !ramp && !(Number.isFinite(layerNum) && layerNum < 0);
       const xs = ring.map(q => q[0] + ORIGIN[0]), zs = ring.map(q => q[1]);
       const c0 = Math.max(0, Math.floor((Math.min(...xs) - h.origin_x) / cs - 0.5));
       const c1 = Math.min(nc - 1, Math.ceil((Math.max(...xs) - h.origin_x) / cs - 0.5));
@@ -779,6 +786,12 @@ export function buildFeatureHeightGrid(h, features, assign, opts) {
               || distToPolyEdges(e - ORIGIN[0], ORIGIN[1] - n, ring) <= 1.5) {
             const i = row * nc + col;
             if (hmin < fh[i]) fh[i] = hmin;
+            // road area not on/below a bridge: the ground keeps the dom-filtered
+            // level here (see buildGroundMesh)
+            if (roadGround && groundArea && opts.bridgePolys
+                && !inBridgeMask(e - ORIGIN[0], ORIGIN[1] - n, opts.bridgePolys)) {
+              roadGround[i] = 1;
+            }
           }
         }
       }
@@ -791,7 +804,7 @@ function ringOf(f) {
   return projectRing(ringsOf(f)[0]);
 }
 
-export function buildGroundMesh(domfGrid, buildingMask, featH = null) {
+export function buildGroundMesh(domfGrid, buildingMask, featH = null, roadGround = null) {
   // Virtual placeholder ground from the DOM-FILTERED grid (domf), with a 3x3
   // minimum filter, minus GROUND_OFFSET. domf already is the DGM on plain ground
   // and keeps the DOM on elevated surfaces (viaducts, ramps, embankments - so
@@ -804,6 +817,12 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null) {
   // every OSM feature -> no occlusion, no z-fighting. The mesh is coarse (step 2)
   // over the big region grid but adaptively subdivided to full resolution where
   // a quad's interior dips below its corners (cuttings).
+  // roadGround (from buildFeatureHeightGrid) marks cells of road areas that are
+  // neither on nor below a bridge: there the ground level must NOT be lower than
+  // the dom-filtered grid (a ground-level road area on a slope must not look
+  // like a ramp), so the per-feature clamp is skipped and the 3x3 min filter may
+  // not pull the cell below domf; the cell is emitted at exactly domf (features
+  // on it render >= domf + 0.3, so still no z-fighting).
   const h = domfGrid.header;
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
   const ox = h.origin_x - ORIGIN[0];
@@ -813,7 +832,9 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null) {
   const g = new Float32Array(nc * nr);
   for (let i = 0; i < nc * nr; i++) {
     const f = fvals[i];
-    g[i] = f === nodata ? 0 : (featH && featH[i] - 0.3 < f ? featH[i] - 0.3 : f);
+    if (f === nodata) { g[i] = 0; continue; }
+    if (roadGround && roadGround[i]) { g[i] = f; continue; }
+    g[i] = featH && featH[i] - 0.3 < f ? featH[i] - 0.3 : f;
   }
   const gMin = new Float32Array(g);
   for (let row = 0; row < nr; row++) {
@@ -827,6 +848,11 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null) {
         }
       }
       gMin[i] = m;
+    }
+  }
+  if (roadGround) {
+    for (let i = 0; i < nc * nr; i++) {
+      if (roadGround[i] && fvals[i] !== nodata && gMin[i] < fvals[i] + GROUND_OFFSET) gMin[i] = fvals[i] + GROUND_OFFSET;
     }
   }
   const step = nc * nr > 1000000 ? 2 : 1; // coarser mesh over the big region grid

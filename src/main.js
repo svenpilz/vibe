@@ -531,10 +531,14 @@ function wireUi() {
       domWindowMedianAt: (e, n) => domWindowMedian(samplers.dom, e, n, 2, maskFn),
     });
     // per-cell minimum rendered feature height: the ground layer is clamped below
-    // every feature, so roads/rails in a cutting are never covered by ground
+    // every feature, so roads/rails in a cutting are never covered by ground.
+    // roadGround marks cells of road areas that are neither on nor below a
+    // bridge: there the ground keeps the dom-filtered level (a ground-level
+    // link like way/344256561 must not look like a ramp)
     setSplash('computing per-feature heights (ground is clamped below every feature)…');
     await tick();
-    const featH = buildFeatureHeightGrid(dom.header, renderFeatures, assign, assignOptsFn());
+    const roadGround = new Uint8Array(dom.header.ncols * dom.header.nrows);
+    const featH = buildFeatureHeightGrid(dom.header, renderFeatures, assign, assignOptsFn(), roadGround);
     // virtual placeholder ground (grass) with building holes; base = canyon-filled
     // DGM (bridge hole filled along the cut centerline, so no DGM artifacts under
     // the bridge) in min() with the filtered DOM + 3x3 min filter, always >=
@@ -549,17 +553,20 @@ function wireUi() {
       .map((f) => [f, projectRing(ringsOf(f)[0])])
       .filter(([, ring]) => inGrid(ring));
     // buildings with building:parts are rendered as one prism per part (each
-    // with its own DOM roof height); the parent footprint is then covered by the
-    // part cutouts. Plain buildings get one prism + one cutout.
+    // with its own DOM roof height). Plain buildings get one prism. The ground
+    // cutout must cover ALL building footprints - including has_parts parents,
+    // whose parts need not tile the whole parent (e.g. way/118555610 has only a
+    // small roof part): otherwise the ground slab at the DOM roof height covers
+    // the building.
     const isPart = ([f]) => !!f.properties.building_part;
     const hasParts = ([f]) => !!f.properties.has_parts;
     const renderFeats = bldFeats.filter((bf) => isPart(bf) || !hasParts(bf));
-    const bldRings = renderFeats.map(([, ring]) => ring);
+    const bldRings = bldFeats.map(([, ring]) => ring);
     const bmask = rasterizePolysMask(dom.header, bldRings);
     setSplash('building the ground layer mesh (adaptive resolution)…');
     await tick();
     groundMesh = new THREE.Mesh(
-      buildGroundMesh(grids.domf, bmask, featH),  // ground layer from the DOM-filtered grid; grids.domf is canyon-filled under bridges; featH clamps it below every feature
+      buildGroundMesh(grids.domf, bmask, featH, roadGround),  // ground layer from the DOM-filtered grid; grids.domf is canyon-filled under bridges; featH clamps it below every feature; roadGround cells keep the domf level
       new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     );
     groundMesh.renderOrder = 1;
