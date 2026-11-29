@@ -44,7 +44,13 @@ flagged vertices in red).
 
 Controls (three.js `OrbitControls` with the MapControls
 button mapping): **wheel zooms at the cursor, left-drag pans in the ground
-plane, right-drag rotates around the point under the cursor**. Panel: terrain toggle (off by default —
+plane, right-drag rotates around the point under the cursor**. Press **C**
+(or tick "drive car" in the panel) to switch to a small arcade **car**
+(GTA/Midtown-Madness style: W/S or ↑/↓ throttle & brake, A/D or ←/→ steer,
+Space handbrake drift, wheel = chase-camera distance, chase cam with
+speed-based FOV); the car follows the driving surface (deck on bridges,
+canyon ground under bridges, ramps near bridges). **C** or **Esc** switches
+back to the mouse controls, which are the default. Panel: terrain toggle (off by default —
 light-gray background; optional DGM / DOM / DOM-filtered / CNN-target
 terrain mesh), height-color mode (official palette), area/line toggles; hover
 shows DGM/DOM at the cursor when the terrain is visible.
@@ -386,7 +392,14 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    `screenSpacePanning = false`, `zoomToCursor = true`) — the wheel zooms at
    the cursor, left-drag pans in the ground plane, right-drag orbits around
    the point under the cursor (a raycast on right-button-down sets the orbit
-   target); middle-drag dollies. Terrain radio: off /
+   target); middle-drag dollies. **Car mode (default off, toggle with C)**:
+   `src/car.js` builds a primitive car and runs an arcade `CarSim`
+   (velocity-vector model with grip/handbrake drift); the chase camera
+   follows behind the car, wheels spin/steer, and the car's height, pitch and
+   roll come from the same driving-surface sampler the renderer uses
+   (`driveHeightAt` in `src/main.js`: deck median inside bridge polygons,
+   canyon-filled DGM under bridges, filtered DOM elsewhere, elevated masked
+   DOM on ramps within 120 m of a bridge outline). Terrain radio: off /
    DGM / DOM / **DOM filtered (CNN elevations)** / **CNN training target** —
    the filtered views show the cleaned surface in height colors (filtered cells
    are filled with the ground-level elevation, not black): `domf` is the
@@ -418,7 +431,8 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
 
 ```
 index.html            app entry (static)
-src/main.js           data loading / viewer
+src/main.js           data loading / viewer / car-mode chase camera
+src/car.js            drivable car mesh + arcade driving simulation
 src/osm3d.js          OSM geometry building + height assignment (JS mirror of tools/heightfield.py)
 src/grid.js           grid loading / bilinear sampling / height-color LUT
 src/utm.js            WGS84 -> UTM33 (JS port of tools/utm.py)

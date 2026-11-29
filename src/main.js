@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadGrid, loadJson, loadU8, makeSampler, makeLut } from './grid.js';
+import { buildCarMesh, CarSim } from './car.js';
 import {
   ORIGIN, projectRing, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
   buildFeatureHeightGrid,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
   buildGroundMesh, buildBuildingGeometry, rasterizePolysMask,
   polygonCentroid, ringsOf, renderable, roofHeightWithFallback, inBridgeMask,
+  pointInPoly, distToBridgeOutline, RAMP_RADIUS,
 } from './osm3d.js';
 
 const splashEl = document.getElementById('splash');
@@ -60,6 +62,88 @@ let osmGroup = new THREE.Group();
 let maskFn = null;
 let renderFeatures = null;
 let assignOptsFn = null;
+
+// drive mode: a small arcade car (GTA/Midtown-Madness style) explored from a
+// chase camera; mouse OrbitControls stay the default and take over again on exit
+const carSim = new CarSim();
+let carMesh = null;
+let carMode = false;
+let chaseDist = 9;
+let driveBounds = null;
+const keys = new Set();
+const helpEl = document.getElementById('help');
+
+function updateHelp() {
+  helpEl.textContent = carMode
+    ? 'Drive: W/S or \u2191/\u2193 throttle & brake \u00b7 A/D or \u2190/\u2192 steer \u00b7 Space handbrake \u00b7 wheel camera distance \u00b7 C or Esc mouse controls'
+    : 'Controls: left-drag pan \u00b7 right-drag rotate around cursor \u00b7 wheel zoom at cursor \u00b7 C drive the car';
+}
+
+// driving surface height at scene coords (x, z), mirroring the height assigner:
+// deck median on bridge polygons, canyon-filled DGM under bridges, filtered DOM
+// elsewhere, and the elevated masked-DOM surface on ramps near a bridge
+function driveHeightAt(x, z) {
+  const e = x + ORIGIN[0];
+  const n = ORIGIN[1] - z;
+  for (let i = 0; i < bridgePolys.length; i++) {
+    if (deckMed[i] != null && pointInPoly(x, z, bridgePolys[i])) return deckMed[i];
+  }
+  let h;
+  if (inBridgeMask(x, z, bridgePolys)) h = samplers.dgmCanyon(e, n);
+  else h = Math.max(samplers.domf(e, n), samplers.dgm(e, n));
+  if (distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) {
+    const rampH = domWindowMedian(samplers.dom, e, n, 2, maskFn);
+    if (rampH - samplers.dgm(e, n) >= 2.0 && rampH > h) h = rampH;
+  }
+  return h;
+}
+
+function setCarMode(on) {
+  if (on === carMode) return;
+  carMode = on;
+  const cb = document.getElementById('driveMode');
+  if (cb) cb.checked = on;
+  controls.enabled = !on;
+  if (on) {
+    const t = controls.target;
+    const dx = t.x - camera.position.x;
+    const dz = t.z - camera.position.z;
+    const heading = Math.hypot(dx, dz) > 1 ? Math.atan2(dx, dz) : 0;
+    carSim.reset(t.x, t.z, heading);
+    if (!carMesh) {
+      carMesh = buildCarMesh();
+      scene.add(carMesh);
+    }
+    carMesh.visible = true;
+  } else {
+    if (carMesh) carMesh.visible = false;
+    controls.target.set(carSim.x, carSim.y, carSim.z);
+    scheduleVisibility();
+  }
+  updateHelp();
+}
+
+function carInput() {
+  const throttle = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0)
+    - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+  const steer = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
+    - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
+  return { throttle, steer, handbrake: keys.has('Space') };
+}
+
+window.addEventListener('keydown', (ev) => {
+  if (ev.code === 'KeyC' && !ev.repeat) { setCarMode(!carMode); return; }
+  if (ev.code === 'Escape' && carMode) { setCarMode(false); return; }
+  keys.add(ev.code);
+  if (carMode && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(ev.code)) ev.preventDefault();
+});
+window.addEventListener('keyup', (ev) => keys.delete(ev.code));
+window.addEventListener('blur', () => keys.clear());
+renderer.domElement.addEventListener('wheel', (ev) => {
+  if (!carMode) return;
+  ev.preventDefault();
+  chaseDist = Math.min(20, Math.max(5, chaseDist + ev.deltaY * 0.01));
+}, { passive: false });
 
 // frustum culling: only render what is potentially visible. A uniform-grid
 // spatial index (mesh bounding spheres bucketed into 250 m cells) limits the
@@ -285,7 +369,7 @@ async function rebuildOsm() {
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 renderer.domElement.addEventListener('pointermove', (ev) => {
-  if (!terrainMesh) return;
+  if (!terrainMesh || carMode) return;
   pointer.x = (ev.clientX / window.innerWidth) * 2 - 1;
   pointer.y = -(ev.clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
@@ -302,6 +386,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
 });
 renderer.domElement.addEventListener('contextmenu', (ev) => ev.preventDefault());
 renderer.domElement.addEventListener('pointerdown', (ev) => {
+  if (carMode) return;
   if (ev.button !== 2) return;
   pointer.x = (ev.clientX / window.innerWidth) * 2 - 1;
   pointer.y = -(ev.clientY / window.innerHeight) * 2 + 1;
@@ -338,6 +423,7 @@ function wireUi() {
     state.showGround = ev.target.checked;
     refreshTerrain();
   });
+  document.getElementById('driveMode').addEventListener('change', (ev) => setCarMode(ev.target.checked));
 }
 
 (async () => {
@@ -414,6 +500,14 @@ function wireUi() {
     grids.domt = trainTarget;
     samplers.domt = makeSampler(grids.domt);
     luts.domt = luts.dom;
+    const dh = dom.header;
+    driveBounds = {
+      minX: dh.origin_x - ORIGIN[0],
+      maxX: dh.origin_x + dh.ncols * dh.cellsize - ORIGIN[0],
+      minZ: ORIGIN[1] - (dh.origin_y + dh.nrows * dh.cellsize),
+      maxZ: ORIGIN[1] - dh.origin_y,
+      margin: 4,
+    };
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
     assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmCanyon);
     assignOptsFn = () => ({
@@ -484,8 +578,39 @@ function wireUi() {
     refreshTerrain();
     await rebuildOsm();
     hideSplash();
+    updateHelp();
+    const clock = new THREE.Clock();
     renderer.setAnimationLoop(() => {
-      controls.update();
+      const dt = Math.min(clock.getDelta(), 0.05);
+      if (carMode && driveBounds) {
+        const input = carInput();
+        carSim.update(dt, input, driveHeightAt, driveBounds);
+        carMesh.position.set(carSim.x, carSim.y + 0.02, carSim.z);
+        carMesh.rotation.order = 'YXZ';
+        carMesh.rotation.set(carSim.pitch, carSim.heading, carSim.roll);
+        const spin = (carSim.speed / carSim.p.wheelRadius) * dt;
+        for (const w of carMesh.userData.wheels) {
+          w.spin.rotation.x += spin;
+          if (w.steer) w.steer.rotation.y = -input.steer * 0.45;
+        }
+        const fx = Math.sin(carSim.heading);
+        const fz = Math.cos(carSim.heading);
+        const k = 1 - Math.exp(-8 * dt);
+        camera.position.x += (carSim.x - fx * chaseDist - camera.position.x) * k;
+        camera.position.y += (carSim.y + 3.2 - camera.position.y) * k;
+        camera.position.z += (carSim.z - fz * chaseDist - camera.position.z) * k;
+        camera.lookAt(carSim.x + fx * 6, carSim.y + 1.4, carSim.z + fz * 6);
+        const fov = 55 + Math.min(12, Math.abs(carSim.speed) * 0.25);
+        if (Math.abs(camera.fov - fov) > 0.05) {
+          camera.fov = fov;
+          camera.updateProjectionMatrix();
+        }
+        controls.target.set(carSim.x, carSim.y, carSim.z);
+        scheduleVisibility();
+        readoutEl.textContent = `\u{1F697} ${Math.abs(carSim.speed * 3.6).toFixed(0)} km/h | E ${(carSim.x + ORIGIN[0]).toFixed(1)} N ${(ORIGIN[1] - carSim.z).toFixed(1)} | ${carSim.y.toFixed(2)} m`;
+      } else {
+        controls.update();
+      }
       renderer.render(scene, camera);
     });
   } catch (err) {

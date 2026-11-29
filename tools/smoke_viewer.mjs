@@ -12,7 +12,13 @@ src = src.replace("from 'three'", `from ${JSON.stringify(join(repo, 'vendor/thre
 const debugPath = join(tmp, 'osm3d_debug.mjs');
 writeFileSync(debugPath, src);
 
+let carSrc = readFileSync(join(repo, 'src/car.js'), 'utf8');
+carSrc = carSrc.replace("from 'three'", `from ${JSON.stringify(join(repo, 'vendor/three.module.js'))}`);
+const carPath = join(tmp, 'car_debug.mjs');
+writeFileSync(carPath, carSrc);
+
 const osm3d = await import(debugPath);
+const car = await import(carPath);
 const { wgs84ToUtm33 } = await import(join(repo, 'src/utm.js'));
 
 const osm = JSON.parse(readFileSync(join(repo, 'data/osm_friedenauer_bruecke.geojson'), 'utf8'));
@@ -364,6 +370,57 @@ else {
   const [cx, cz] = osm3d.polygonCentroid(ring);
   const base = dgmS(cx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - cz);
   if (!(viaduct.maxY - base >= 1.0)) fail.push(`viaduct area way/1281699603 not lifted from the DOM: maxY ${viaduct.maxY} vs base ${base.toFixed(2)}`);
+}
+
+// car: mesh + arcade sim (drive mode) smoke checks
+{
+  const mesh = car.buildCarMesh();
+  if (!mesh.userData.wheels || mesh.userData.wheels.length !== 4) fail.push('car mesh must have 4 wheels');
+  if (!mesh.userData.wheels.some(w => w.steer)) fail.push('car mesh must have steerable front wheels');
+  const hFlat = () => 45.0;
+  const sim = new car.CarSim();
+  sim.reset(0, 0, 0);
+  for (let i = 0; i < 200; i++) sim.update(1 / 60, { throttle: 1, steer: 0, handbrake: false }, hFlat, null);
+  if (!(sim.speed > 20)) fail.push(`car should accelerate to >20 m/s, got ${sim.speed.toFixed(1)}`);
+  if (!(sim.z > 20 && Math.abs(sim.x) < 1e-6)) fail.push(`heading 0 must drive along +z, got x=${sim.x.toFixed(2)} z=${sim.z.toFixed(2)}`);
+  if (Math.abs(sim.y - 45) > 1e-9) fail.push(`car y must follow the driving surface, y=${sim.y}`);
+  const sim2 = new car.CarSim();
+  sim2.reset(0, 0, 0);
+  for (let i = 0; i < 120; i++) sim2.update(1 / 60, { throttle: 1, steer: 0, handbrake: false }, hFlat, null);
+  const h0 = sim2.heading;
+  for (let i = 0; i < 60; i++) sim2.update(1 / 60, { throttle: 0.5, steer: 1, handbrake: false }, hFlat, null);
+  if (!(sim2.heading > h0 + 0.05)) fail.push(`steer +1 must turn the car (${h0.toFixed(2)} -> ${sim2.heading.toFixed(2)})`);
+  const sim3 = new car.CarSim();
+  sim3.reset(0, 0, 0);
+  const bnds = { minX: -50, maxX: 50, minZ: -50, maxZ: 50, margin: 4 };
+  for (let i = 0; i < 600; i++) sim3.update(1 / 60, { throttle: 1, steer: 0, handbrake: false }, hFlat, bnds);
+  if (!(sim3.z <= 46 + 1e-9 && sim3.z > 40)) fail.push(`car must clamp at the world bounds, z=${sim3.z.toFixed(2)}`);
+  const hSlope = (x, z) => 45 + z * 0.1;
+  const sim4 = new car.CarSim();
+  sim4.reset(0, 0, 0);
+  sim4.update(1 / 60, { throttle: 0, steer: 0, handbrake: false }, hSlope, null);
+  if (!(sim4.pitch < -0.05)) fail.push(`nose-up on a rising slope must pitch the car (pitch ${sim4.pitch.toFixed(3)})`);
+  const deck = 53.4, ground = 45.5;
+  const hPlat = (x, z) => (Math.abs(x) < 30 && z > -30 && z < 30) ? deck : ground;
+  const sim5 = new car.CarSim();
+  sim5.reset(0, 0, 0);
+  sim5.update(1 / 60, { throttle: 0, steer: 0, handbrake: false }, hPlat, null);
+  if (Math.abs(sim5.y - deck) > 1e-9) fail.push(`on a bridge deck the car must sit at deck height, y=${sim5.y}`);
+  const sim6 = new car.CarSim();
+  sim6.reset(0, 0, 0);
+  for (let i = 0; i < 120; i++) sim6.update(1 / 60, { throttle: 1, steer: 0, handbrake: false }, hFlat, null);
+  const vNoHb = sim6.speed;
+  const sim7 = new car.CarSim();
+  sim7.reset(0, 0, 0);
+  for (let i = 0; i < 120; i++) sim7.update(1 / 60, { throttle: 1, steer: 0, handbrake: false }, hFlat, null);
+  for (let i = 0; i < 60; i++) sim7.update(1 / 60, { throttle: 0, steer: 1, handbrake: true }, hFlat, null);
+  if (!(sim7.heading > 0.3)) fail.push(`handbrake must allow a drift turn (heading ${sim7.heading.toFixed(2)})`);
+  const sim8 = new car.CarSim();
+  sim8.reset(0, 0, 0);
+  for (let i = 0; i < 120; i++) sim8.update(1 / 60, { throttle: 1, steer: 0, handbrake: false }, hFlat, null);
+  for (let i = 0; i < 180; i++) sim8.update(1 / 60, { throttle: -1, steer: 0, handbrake: false }, hFlat, null);
+  if (!(sim8.speed < 0)) fail.push(`brake+reverse must end up driving backwards, speed ${sim8.speed.toFixed(1)}`);
+  if (!(vNoHb > 20)) fail.push('sanity: car reached speed');
 }
 
 console.log(JSON.stringify({ areas: nArea, lines: nLine, railLines: nRail, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length, tunnelsSkipped: nTunnel, privateSkipped: nPrivate,

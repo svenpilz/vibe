@@ -5,7 +5,7 @@ export const ORIGIN = wgs84ToUtm33(52.467178, 13.337387);
 const BRIDGE_BUFFER = 2.0;
 const DECK_CLAMP = 3.0;
 const STRUCT_DIFF = 2.0;
-const RAMP_RADIUS = 120.0;
+export const RAMP_RADIUS = 120.0;
 export const TOUCH_RADIUS = 20.0;
 const VEHICULAR = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link',
   'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'living_street',
