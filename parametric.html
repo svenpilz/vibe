@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSM parametric 3D model &mdash; Friedenauer Br&uuml;cke, Berlin</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #dfe4ea; color: #e8ecf1;
+               font-family: system-ui, sans-serif; overflow: hidden; }
+  #app { position: fixed; inset: 0; }
+  #panel { position: fixed; top: 10px; left: 10px; background: rgba(16, 20, 26, 0.85);
+           padding: 10px 14px; border-radius: 8px; font-size: 0.85rem; line-height: 1.6; max-width: 320px; }
+  #panel summary { cursor: pointer; font-weight: 600; }
+  #panel label { display: block; }
+  #panel a { color: #7ee2a8; }
+  #readout { position: fixed; bottom: 10px; left: 10px; font-family: ui-monospace, monospace;
+             font-size: 0.78rem; background: rgba(16, 20, 26, 0.85); padding: 6px 10px;
+             border-radius: 6px; }
+  #help { position: fixed; bottom: 10px; right: 10px; font-size: 0.72rem; color: #9aa4b2;
+          background: rgba(16, 20, 26, 0.85); padding: 6px 10px; border-radius: 6px; }
+  #splash { position: fixed; inset: 0; background: #10141a; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 18px; z-index: 10; color: #e8ecf1;
+            transition: opacity 0.4s; }
+  #splash.hidden { opacity: 0; pointer-events: none; }
+  #splash .spin { width: 44px; height: 44px; border: 5px solid #2c3644; border-top-color: #7ee2a8;
+                  border-radius: 50%; animation: vibe-spin 0.9s linear infinite; }
+  @keyframes vibe-spin { to { transform: rotate(360deg); } }
+  #splashMsg { font-size: 0.85rem; color: #9aa4b2; max-width: 460px; text-align: center; line-height: 1.5; }
+</style>
+<script type="importmap">
+{"imports": {"three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/"}}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="splash">
+  <div class="spin"></div>
+  <div style="font-size:1.05rem;font-weight:600">OSM parametric 3D model &mdash; Friedenauer Br&uuml;cke, Berlin</div>
+  <div id="splashMsg">starting&hellip;</div>
+</div>
+<details id="panel" open>
+  <summary>Parametric model (fitted to OSM + DGM/DOM)</summary>
+  <label><input type="checkbox" id="showTerrain" checked> terrain (DGM base layer)</label>
+  <label><input type="checkbox" id="showBuildings" checked> buildings (DOM roofs)</label>
+  <label><input type="checkbox" id="showStreets" checked> streets (incl. ramps)</label>
+  <label><input type="checkbox" id="showRailways" checked> railways (incl. viaducts)</label>
+  <label><input type="checkbox" id="showAreas" checked> areas &amp; junctions</label>
+  <label><input type="checkbox" id="showBridges" checked> bridges (decks + piers)</label>
+  <label><a href="./index.html">&rarr; direct heightfield viewer</a></label>
+</details>
+<div id="readout"></div>
+<div id="help">Controls: left-drag pan &middot; right-drag rotate around cursor &middot; wheel zoom at cursor</div>
+<script type="module" src="src/parametric.js"></script>
+</body>
+</html>

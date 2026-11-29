@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main, heightfield]
+    branches: [main, heightfield, heightfield-parametric]
   workflow_dispatch:
 
 permissions:
@@ -46,6 +46,20 @@ jobs:
       - name: Build heightfield site into dist/vibe-heightfield
         run: npm run build -- --outDir ../dist/vibe-heightfield --emptyOutDir
         working-directory: heightfield-src
+
+      # heightfield-parametric branch -> subfolder (https://svenpilz.github.io/vibe/vibe-heightfield-parametric/)
+      - uses: actions/checkout@v4
+        with:
+          ref: heightfield-parametric
+          path: heightfield-parametric-src
+
+      - name: Install dependencies (heightfield-parametric)
+        run: npm install
+        working-directory: heightfield-parametric-src
+
+      - name: Build heightfield-parametric site into dist/vibe-heightfield-parametric
+        run: npm run build -- --outDir ../dist/vibe-heightfield-parametric --emptyOutDir
+        working-directory: heightfield-parametric-src
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

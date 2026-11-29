@@ -11,6 +11,38 @@ Status: **implemented** — 3D viewer combining OSM polygons/lines with the DGM/
 grids, mouse controls, height-color mode, and an offline
 verification of the rendering against the official DOM (see “Verification”).
 
+## Parametric model (this branch: `heightfield-parametric`)
+
+The direct per-pixel approach above needs object masks, a learned classifier and
+a CNN to keep the noisy DOM in check. This branch takes the opposite route
+(**plan: [docs/parametric-model.md](docs/parametric-model.md)**): a **parametric
+model of 3D primitives is fitted to the OSM data, and the elevation data only
+spaces/heights the primitives** — no preprocessing of the elevation rasters, no
+CNN; the model itself regulates the data.
+
+- **Primitives**: `terrain` (the DGM grid itself, the base layer), `building`
+  (footprint, `base` = median DGM, `roof` = median DOM over the footprint, fallback
+  `building:levels`×3 m), `street` / `railway` (centerline + width + fitted height
+  profile), `junction` (single level shared with the incident streets), `bridge`
+  (deck ring + deck height = median DOM + piers down to the DGM), `ramp`
+  (smoothstep profile between the ground and deck levels, validated against the
+  tracked DOM−DGM difference along the ramp), `viaduct` (flat elevated plateau:
+  median masked DOM−DGM ≥ 1 m **and** median 3×3 DOM std < 0.8 m — tree canopy,
+  lamps and masts are bumpy and never qualify).
+- **Fitting** (`tools/parametric_model.py`, stdlib only): robust per-primitive
+  medians over inset interior cells, with OSM lamp/tree/building cells excluded
+  from DOM medians. Output: `data/parametric_scene.json` (11 300 primitives) +
+  `data/parametric_metrics.json` (fit residuals). Rebuild:
+  `python3 tools/parametric_model.py [region|window]`.
+- **Viewer**: [parametric.html](parametric.html) renders the fitted scene —
+  terrain from the DGM, building prisms, street/railway ribbons with their fitted
+  profiles, area/junction slabs, bridge decks with piers — deployed at
+  **https://svenpilz.github.io/vibe/vibe-heightfield-parametric/parametric.html**
+  (link in the main viewer's panel). Tests: `tests/test_parametric.py` checks the
+  fit against the real data (deck ≈ 7.8 m above the DGM, ramps connect ground to
+  deck, the A100 under the bridge stays on the ground, DOM-derived roofs,
+  flat-plateau viaducts, ground-level junctions).
+
 ## Run
 
 ```bash
@@ -30,6 +62,11 @@ it runs `npm install` + `npm run build -- --outDir ../dist/vibe-heightfield
 
 (All asset paths in `index.html` are relative, so the subfolder deployment works
 unchanged.)
+
+On push to `heightfield-parametric` the same workflow additionally builds that
+branch into `dist/vibe-heightfield-parametric`, so this branch is published at
+**https://svenpilz.github.io/vibe/vibe-heightfield-parametric/**
+(parametric viewer: `…/vibe-heightfield-parametric/parametric.html`).
 
 ## Top-down visibility check (DOM from above)
 
