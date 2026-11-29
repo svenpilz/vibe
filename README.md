@@ -43,6 +43,12 @@ CNN; the model itself regulates the data.
   fit against the real data (deck ≈ 7.8 m above the DGM, ramps connect ground to
   deck, the A100 under the bridge stays on the ground, DOM-derived roofs,
   flat-plateau viaducts, ground-level junctions).
+- **Optical verification** — `python3 tools/verify_parametric.py [window|region]`
+  rasterizes the fitted scene top-down against the raw OSM extract and writes
+  overlay / height-colored / oblique PNGs + IoU and DOM-visibility metrics to
+  `data/raw/parametric_*_*` (window: overall IoU 0.998, buildings 0.9996, bridge
+  1.0 — i.e. the scene looks like OSM from above; ground lines sit on the DGM with
+  median |Δ| = 0.0 m).
 
 ## Run
 

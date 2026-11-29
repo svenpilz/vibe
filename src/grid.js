@@ -17,15 +17,23 @@ async function fetchRetry(url, attempts = 4) {
   throw lastErr;
 }
 
+// cache-buster injected by tools/build_static.mjs into the html pages
+// (window.__BUILD_ID__ = git sha), appended to every asset URL so a new deploy
+// is never served from a stale browser cache
+function withBuildV(url) {
+  const v = (typeof window !== 'undefined' && window.__BUILD_ID__) || '';
+  return v ? `${url}?v=${v}` : url;
+}
+
 export async function loadJson(url) {
-  const r = await fetchRetry(url);
+  const r = await fetchRetry(withBuildV(url));
   return r.json();
 }
 
 export async function loadGrid(base) {
   const [header, buf] = await Promise.all([
     loadJson(`${base}.json`),
-    fetchRetry(`${base}.bin`).then((r) => r.arrayBuffer()),
+    fetchRetry(withBuildV(`${base}.bin`)).then((r) => r.arrayBuffer()),
   ]);
   const n = header.ncols * header.nrows;
   if (buf.byteLength !== n * 4) throw new Error(`${base}.bin: expected ${n * 4} bytes, got ${buf.byteLength}`);
@@ -35,7 +43,7 @@ export async function loadGrid(base) {
 export async function loadU8(base) {
   const [header, buf] = await Promise.all([
     loadJson(`${base}.json`),
-    fetchRetry(`${base}.bin`).then((r) => r.arrayBuffer()),
+    fetchRetry(withBuildV(`${base}.bin`)).then((r) => r.arrayBuffer()),
   ]);
   const n = header.ncols * header.nrows;
   if (buf.byteLength !== n) throw new Error(`${base}.bin: expected ${n} bytes, got ${buf.byteLength}`);

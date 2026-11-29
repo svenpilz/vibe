@@ -224,6 +224,9 @@ async function main() {
   const setSplash = (msg) => { if (splashMsgEl) splashMsgEl.textContent = msg; };
 
   setSplash('loading parametric scene…');
+  // grid.js appends the build-id cache-buster (window.__BUILD_ID__, injected by
+  // tools/build_static.mjs) to every asset URL, so a new deploy is never served
+  // from a stale browser cache
   const [sceneJson, dgmGrid, lutJson] = await Promise.all([
     loadJson('data/parametric_scene.json'),
     loadGrid('data/dgm_osm_region'),

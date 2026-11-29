@@ -77,7 +77,9 @@ deck slabs with side walls and piers down to the DGM, ramps as ribbons with the
 smoothstep profile. Panel toggles per primitive class + link back to the direct
 heightfield viewer.
 
-## Verification (`tests/test_parametric.py`)
+## Verification
+
+### Numeric fit tests (`tests/test_parametric.py`)
 
 Runs the fitter on the 600×600 bridge window in-process and asserts on real data:
 bridge deck height ≈ 7.8 m above the DGM at the bridge center; ramp endpoints land
@@ -85,3 +87,29 @@ on deck and ground levels and the profile is monotone; the A100 motorway under t
 bridge stays within 1 m of the DGM; ≥ 80 % of buildings get roof−base > 3 m from the
 DOM; at least one viaduct with a ≥ 3 m plateau is found; junction heights match the
 DGM. Plus a schema check of the shipped region scene file.
+
+### Optical verification (`tools/verify_parametric.py`) — "looks like OSM from above"
+
+The result should look like OSM seen from above, with correct heights:
+
+1. **Top-down reconstruction vs. OSM** — rasterize both at 1 m over the grid window:
+   reference masks from the raw OSM GeoJSON (buildings, road areas, junctions,
+   bridge decks, road lines buffered by their width, railways), model masks from
+   the scene primitives, same classes. Per-class and overall precision / recall /
+   IoU, plus an overlay PNG (`data/raw/parametric_topdown_overlay.png`: green =
+   model ∩ OSM, red = model only, blue = OSM only).
+2. **Height-colored top-down render** (`data/raw/parametric_topdown_heights.png`):
+   every primitive's fitted top (roof / deck / profile height) colored with the
+   official height LUT over the DGM background — comparable to the DOM-from-above
+   view of the direct viewer. Plus an oblique painter render
+   (`data/raw/parametric_oblique.png`) for eyeballing the 3D (bridge deck, piers,
+   building walls).
+3. **Visibility from above against the DOM**: every bridge / viaduct / building
+   top must be visible from above, i.e. fitted top ≥ robust DOM (5×5 median,
+   object cells excluded) − 1 m; ground features must sit on the DGM
+   (median |height − DGM| per feature). Metrics →
+   `data/raw/parametric_verify_metrics.json`.
+
+Run: `python3 tools/verify_parametric.py [window|region]` (window = fast, used by
+the tests; region = full scene, stride 2). The optical test asserts the IoU
+thresholds and visibility fractions on the window.

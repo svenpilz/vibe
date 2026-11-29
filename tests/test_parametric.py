@@ -155,6 +155,50 @@ class TestParametricModelFit(unittest.TestCase):
         self.assertGreaterEqual(checked, 5)
 
 
+class TestParametricOptical(unittest.TestCase):
+    """Optical verification (tools/verify_parametric.py): the parametric scene
+    rasterized top-down must match the raw OSM extract (high IoU per class),
+    elevated primitives must be visible from above in the DOM, ground features
+    must sit on the DGM; overlay/height/oblique PNGs + metrics must be written."""
+
+    @classmethod
+    def setUpClass(cls):
+        import verify_parametric as vp
+        cls.metrics = vp.verify('window')
+
+    def test_topdown_matches_osm(self):
+        iou = self.metrics['iou']
+        self.assertGreaterEqual(iou['overall']['iou'], 0.95,
+                                'scene top-down must look like OSM from above')
+        for c in ('building', 'road_area', 'bridge', 'road_line', 'railway'):
+            self.assertGreaterEqual(iou[c]['iou'], 0.9, f'class {c} IoU too low')
+        self.assertGreaterEqual(iou['junction']['iou'], 0.75, 'junction IoU too low')
+
+    def test_elevated_visible_from_above(self):
+        for kind, m in self.metrics['vertical']['elevated'].items():
+            if m['n'] == 0:
+                continue
+            self.assertGreaterEqual(m['visible_frac'], 0.5,
+                                    f'{kind}: most tops must be visible from above in the DOM')
+        self.assertGreaterEqual(
+            self.metrics['vertical']['elevated']['bridge']['visible_frac'], 0.9)
+
+    def test_ground_on_dgm(self):
+        g = self.metrics['vertical']['ground_lines']
+        self.assertGreater(g['n'], 50)
+        self.assertLessEqual(g['median_abs_diff_m'], 0.5)
+
+    def test_artifacts_written(self):
+        for name in ('parametric_window_overlay.png',
+                     'parametric_window_topdown_heights.png',
+                     'parametric_window_oblique.png'):
+            path = os.path.join(DATA, 'raw', name)
+            self.assertTrue(os.path.exists(path), f'{name} missing')
+            self.assertGreater(os.path.getsize(path), 5000, f'{name} suspiciously small')
+        mpath = os.path.join(DATA, 'raw', 'parametric_window_verify_metrics.json')
+        self.assertGreater(os.path.getsize(mpath), 500)
+
+
 class TestParametricViewerSmoke(unittest.TestCase):
     """tools/smoke_parametric.mjs must build valid geometry for every primitive
     of the shipped scene (regression: triangulateRing used to crash with
@@ -180,18 +224,39 @@ class TestParametricPages(unittest.TestCase):
             par = f.read()
         self.assertIn('src/parametric.js', par)
         self.assertIn('href="./heightfield.html"', par)
-        self.assertIn('data/parametric_scene.json', open(
-            os.path.join(REPO, 'src', 'parametric.js'), encoding='utf-8').read())
+        with open(os.path.join(REPO, 'src', 'parametric.js'), encoding='utf-8') as f:
+            self.assertIn('data/parametric_scene.json', f.read())
         with open(os.path.join(REPO, 'heightfield.html'), encoding='utf-8') as f:
             hf_html = f.read()
         self.assertIn('href="./parametric.html"', hf_html)
         self.assertIn('src/main.js', hf_html)
+        # source pages carry the build-sha placeholder for cache busting
+        self.assertIn('__BUILD_SHA__', par)
+        self.assertIn('__BUILD_SHA__', hf_html)
         # every id used by parametric.js must exist in parametric.html
         import re
         ids = set(re.findall(r'id="([^"]+)"', par))
         with open(os.path.join(REPO, 'src', 'parametric.js'), encoding='utf-8') as f:
-            for el_id in re.findall(r"getElementById\\('([^']+)'\\)", f.read()):
+            for el_id in re.findall(r"getElementById\('([^']+)'\)", f.read()):
                 self.assertIn(el_id, ids, f'parametric.html is missing id="{el_id}"')
+
+    def test_build_injects_build_sha(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run(['node', os.path.join(REPO, 'tools', 'build_static.mjs'),
+                                '--outDir', tmp, '--emptyOutDir'],
+                               capture_output=True, text=True, timeout=600, cwd=REPO)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            sha = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'],
+                                 capture_output=True, text=True, cwd=REPO).stdout.strip()
+            for page in ('heightfield.html', 'parametric.html'):
+                with open(os.path.join(tmp, page), encoding='utf-8') as f:
+                    content = f.read()
+                self.assertNotIn('__BUILD_SHA__', content)
+                self.assertIn(sha, content)
+            with open(os.path.join(tmp, 'index.html'), encoding='utf-8') as f:
+                self.assertNotIn('__BUILD_SHA__', f.read())
 
 
 class TestParametricSceneFile(unittest.TestCase):
