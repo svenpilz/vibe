@@ -13,9 +13,10 @@ their extreme points projected on the polygon. PCA of the polygon is only the
 fallback since it can be diagonal for L-shaped/rectangular polygons). The masked area is the
 bridge polygon + BRIDGE_BUFFER (2 m, the same mask the viewer uses for under-bridge features).
 Two boundary cases: where the bridge continues into ramps, the bridge outline itself is a
-valid boundary value; for the remaining (non-connected) rim, bank values are taken EPS = 3 m
-beyond the hole edge ALONG the integration direction, so cells aligned with the bridge edge
-(dune artifacts) are skipped and genuine ground is hit. Per 1 m bin
+valid boundary value; for the remaining (non-connected) rim, the bank value is the GROUND
+(minimum) within an EPS = 6 m advance window beyond the hole edge ALONG the integration
+direction, so cells aligned with the bridge edge (dune artifacts) are skipped without
+overshooting sloped rims (which would recreate a dune under the bridge). Per 1 m bin
 across the bridge, occluded cells are linearly interpolated along the orthogonal axis between the
 valid non-occluded cells (np.interp uses only the nearest bank cells per side,
 so distant low ground like the canal ~1.3 km away cannot cut a trench), then a
@@ -182,9 +183,10 @@ def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None, ramp_polys=None):
     all_bank = np.array(sorted((p[0], p[1]) for p in (q for cells in bank_by_bin.values() for q in cells))) if bank.any() else None
     TWIN = 2  # +/- bins along the cross axis: bank cells from a 5 m window smooth
               # the fill along the bridge too (no per-bin steps)
-    EPS = 3.0  # default: advance this far along the integration direction past the
-               # hole edge before taking boundary values, so cells aligned with the
-               # bridge edge (dune artifacts) are skipped and genuine ground is hit.
+    EPS = 6.0  # default: advance up to this far along the integration direction past
+               # the hole edge and hit the GROUND (minimum) value in that advance
+               # window - skips edge-aligned artifact spikes without overshooting
+               # sloped rims (which would recreate a dune under the bridge).
                # Exception: where the hole edge touches a ramp, the value ON the
                # bridge boundary is used instead, so the ramp stays connected.
     mask_s = {}
@@ -195,11 +197,20 @@ def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None, ramp_polys=None):
     def side_banks(side_pts, edge, is_left):
         if not side_pts:
             return []
-        edge_pts = [p for p in side_pts if abs(p[0] - edge) <= EPS]
+        edge_pts = [p for p in side_pts if abs(p[0] - edge) <= 2.0]
         if any(p[2] for p in edge_pts):
             return side_pts  # ramp on this side: use the boundary value as-is
-        adv = [p for p in side_pts if (p[0] < edge - EPS if is_left else p[0] > edge + EPS)]
-        return adv or side_pts  # ground beyond EPS; fall back to the edge if none
+        # advance window: from the hole edge outwards to edge+EPS along s
+        if is_left:
+            adv = [p for p in side_pts if edge - EPS <= p[0] < edge]
+            beyond = [p for p in side_pts if p[0] < edge - EPS]
+        else:
+            adv = [p for p in side_pts if edge < p[0] <= edge + EPS]
+            beyond = [p for p in side_pts if p[0] > edge + EPS]
+        if adv:
+            anchor = min(adv, key=lambda p: p[1])  # the ground value in the window
+            return [anchor] + beyond
+        return side_pts  # no cells in the advance window: use the edge as-is
 
     filled = gsub.astype(np.float64).copy()
     for b, cells in occ_by_bin.items():
@@ -298,7 +309,7 @@ def main():
                 bjump = max(bjump, abs(u[r, c] - g[rr, cc]))
     diff = u[hole] - g[hole]
     metrics = {
-        'method': 'mask bridge area (polygon + BRIDGE_BUFFER) + interpolate orthogonal to the bridge average tangent: tangent from the main connections (road/rail lines touching the polygon in 2D with the same layer tag as the bridge, start/end extreme points; PCA fallback); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (banks from +/-2 bins); bank values default to EPS=3 m beyond the hole edge along the integration axis (genuine ground, not edge-aligned artifact cells) unless the edge touches a ramp area, where the value on the bridge boundary is used so the ramp stays connected; then 60x in-hole 3x3 diffusion with the rim fixed',
+        'method': 'mask bridge area (polygon + BRIDGE_BUFFER) + interpolate orthogonal to the bridge average tangent: tangent from the main connections (road/rail lines touching the polygon in 2D with the same layer tag as the bridge, start/end extreme points; PCA fallback); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (banks from +/-2 bins); bank values default to the ground (minimum) within an EPS=6 m advance window beyond the hole edge along the integration axis (skips edge-aligned artifact cells without overshooting sloped rims) unless the edge touches a ramp area, where the value on the bridge boundary is used so the ramp stays connected; then 60x in-hole 3x3 diffusion with the rim fixed',
         'hole_cells': int(hole.sum()),
         'max_adjacent_jump_inside_hole_m': round(jumps[-1], 4) if jumps else 0.0,
         'p99_adjacent_jump_inside_hole_m': round(jumps[int(0.99 * (len(jumps) - 1))], 4) if jumps else 0.0,

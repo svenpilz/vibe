@@ -330,12 +330,13 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    interpolated along the orthogonal axis between the valid non-occluded cells
    (`np.interp` uses only the nearest bank cells per side, so distant low ground
    like the Teltow canal ~1.3 km away cannot cut a trench). Boundary values:
-   by default the bank cells are taken **EPS = 3 m beyond the hole edge along
-   the integration direction**, so cells aligned with the bridge edge (dune
-   artifacts) are skipped and genuine ground is hit; where the hole edge
-   touches a **ramp area** (OSM ramp detection), the value **on the bridge
-   boundary** is used instead so the ramp stays connected to the bridge. Then
-   60 diffusion
+   by default the bank value is the **ground (minimum) within an EPS = 6 m
+   advance window beyond the hole edge along the integration direction**, so
+   cells aligned with the bridge edge (dune artifacts) are skipped without
+   overshooting sloped rims (which would recreate a dune under the bridge);
+   where the hole edge touches a **ramp area** (OSM ramp detection), the value
+   **on the bridge boundary** is used instead so the ramp stays connected to
+   the bridge. Then 60 diffusion
    iterations inside the mask only (rim fixed) smooth the fill along the bin
    axis. Under bridges the ground is therefore the smooth continuation of the
    terrain on both sides — following the cut the road/tracks below run in — not
