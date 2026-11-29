@@ -293,7 +293,7 @@
   {
    "osm_id": 24295270,
    "cls": "motorway",
-   "deck_end": 53.27000045776367,
+   "deck_end": 46.189998626708984,
    "ground_end": 45.856917204617105,
    "mid_dom_diff": 4.944405565848214,
    "n_vertices": 2
@@ -341,7 +341,7 @@
   {
    "osm_id": 324100359,
    "cls": "motorway",
-   "deck_end": 53.27000045776367,
+   "deck_end": 43.13999938964844,
    "ground_end": 34.757657709094076,
    "mid_dom_diff": 8.481747570651699,
    "n_vertices": 2
@@ -422,6 +422,6 @@
   "roof_mad": 0.35
  },
  "under_bridge": {
-  "checked": 100
+  "checked": 132
  }
 }

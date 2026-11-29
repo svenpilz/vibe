@@ -52,7 +52,7 @@ export function buildFeatureHeightGrid(primitives, h) {
   };
   for (const prim of primitives) {
     if (prim.type === 'area' || prim.type === 'junction') {
-      const hgt = prim.height - 0.15;
+      const hgt = (prim.heights ? Math.min(...prim.heights.flat()) : prim.height) - 0.15;
       for (const ring of prim.rings) {
         const pts = ring.map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]);
         const xs = pts.map((p) => p[0]);
@@ -146,8 +146,9 @@ export function buildDriveGrids(primitives, sh, terrainAt, bridgePolys) {
       }
     }
   };
-  const stampPoly = (grid, ring, h) => {
+  const stampPoly = (grid, ring, h, ringHeights = null) => {
     const pts = ring.map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]);
+    const hv = ringHeights || null;
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
     const c0 = Math.max(0, Math.floor((Math.min(...xs) - sh.origin_x) / cs));
@@ -158,7 +159,18 @@ export function buildDriveGrids(primitives, sh, terrainAt, bridgePolys) {
       const n = sh.origin_y + (row + 0.5) * cs;
       for (let col = c0; col <= c1; col++) {
         const e = sh.origin_x + (col + 0.5) * cs;
-        if (pointInPoly(e, n, pts)) grid[row * nc + col] = h;
+        if (pointInPoly(e, n, pts)) {
+          let hh = h;
+          if (hv) {
+            let best = 0, bd = Infinity;
+            for (let i = 0; i < pts.length; i++) {
+              const d = (pts[i][0] - e) ** 2 + (pts[i][1] - n) ** 2;
+              if (d < bd) { bd = d; best = i; }
+            }
+            hh = hv[best];
+          }
+          grid[row * nc + col] = hh;
+        }
       }
     }
   };
@@ -168,9 +180,10 @@ export function buildDriveGrids(primitives, sh, terrainAt, bridgePolys) {
       if (prim.kind === 'bridge') stampLine(deckH, pts, prim.heights, prim.width);
       else stampLine(driveH, pts, prim.heights, prim.width);
     } else if (prim.type === 'area' || prim.type === 'junction') {
-      for (const ring of prim.rings) {
-        if (prim.kind === 'bridge') stampPoly(deckH, ring, prim.height);
-        else stampPoly(driveH, ring, prim.height);
+      for (let ri = 0; ri < prim.rings.length; ri++) {
+        const rh = prim.heights ? prim.heights[ri] : null;
+        if (prim.kind === 'bridge') stampPoly(deckH, prim.rings[ri], prim.height, rh);
+        else stampPoly(driveH, prim.rings[ri], prim.height, rh);
       }
     } else if (prim.type === 'bridge') {
       stampPoly(deckH, prim.ring, prim.deck);
@@ -307,21 +320,40 @@ export function triangulateRing(ring) {
   return out;
 }
 
-export function slabGeometry(rings, height, dgmSample) {
-  // flat slab at `height` over each ring, plus a skirt down to the DGM where elevated
+export function slabGeometry(rings, height, dgmSample, heightsArr = null, skirtTo = null) {
+  // slab over each ring at `height` (or per-vertex heightsArr[ri]), plus a skirt
+  // down to the ground (or skirtTo, e.g. the deck bottom for on-deck slabs)
   const pos = [];
   const index = [];
-  for (const ring of rings) {
+  for (let ri = 0; ri < rings.length; ri++) {
+    const ring = rings[ri];
+    const top = heightsArr ? heightsArr[ri] : null;
     const base = pos.length / 3;
-    for (const [x, z] of ring) pos.push(x, height + RIBBON_LIFT, z);
+    for (let i = 0; i < ring.length; i++) {
+      const [x, z] = ring[i];
+      pos.push(x, (top ? top[i] : height) + RIBBON_LIFT, z);
+    }
     const tris = triangulateRing(ring);
     for (const t of tris) index.push(base + t);
     const ground = ring.map(([x, z]) => dgmSample(x, z));
-    if (height - Math.max(...ground) > 0.4 || Math.min(...ground) < height - 0.4) {
+    const topMax = top ? Math.max(...top) : height;
+    const topMin = top ? Math.min(...top) : height;
+    if (skirtTo === null && (topMax - Math.max(...ground) > 0.4 || topMin < Math.max(...ground) - 0.4)) {
       const b0 = pos.length / 3;
       for (let i = 0; i < ring.length; i++) {
         const [x, z] = ring[i];
-        pos.push(x, height + RIBBON_LIFT, z, x, Math.max(ground[i], height - 30), z);
+        pos.push(x, (top ? top[i] : height) + RIBBON_LIFT, z,
+          x, Math.max(ground[i], topMin - 30), z);
+      }
+      for (let i = 0; i < ring.length - 1; i++) {
+        const a = b0 + i * 2;
+        index.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    } else if (skirtTo !== null) {
+      const b0 = pos.length / 3;
+      for (let i = 0; i < ring.length; i++) {
+        const [x, z] = ring[i];
+        pos.push(x, (top ? top[i] : height) + RIBBON_LIFT, z, x, skirtTo, z);
       }
       for (let i = 0; i < ring.length - 1; i++) {
         const a = b0 + i * 2;
@@ -548,10 +580,27 @@ async function main() {
   // collect per-group geometry lists, then merge each group into a single
   // vertex-colored mesh (one draw call per group instead of one per primitive)
   const geoms = { buildings: [], streets: [], railways: [], areas: [], bridges: [] };
+  const bridgeDecks = sceneJson.primitives.filter((p) => p.type === 'bridge');
   for (const prim of sceneJson.primitives) {
+    if ((prim.type === 'area' || prim.type === 'junction') && prim.kind === 'bridge' && prim.deck_bottom === undefined) {
+      // on-deck slab: find the bridge whose footprint contains the centroid
+      const ring = prim.rings[0];
+      const cx = ring.reduce((a, q) => a + q[0], 0) / ring.length + ORIGIN[0];
+      const cz = ORIGIN[1] - ring.reduce((a, q) => a + q[1], 0) / ring.length;
+      let best = null, bd = Infinity;
+      for (const b of bridgeDecks) {
+        const bp = b.ring.map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]);
+        const xs = bp.map((q) => q[0]); const ys = bp.map((q) => q[1]);
+        if (cx < Math.min(...xs) || cx > Math.max(...xs) || cz < Math.min(...ys) || cz > Math.max(...ys)) continue;
+        if (!pointInPoly(cx, cz, bp)) continue;
+        const d = 0;
+        if (d < bd) { bd = d; best = b; }
+      }
+      if (best) prim.deck_bottom = best.deck_bottom;
+    }
     if (prim.type === 'building') {
       geoms.buildings.push({
-        geo: buildingGeometry(prim.ring, prim.base, prim.roof, prim.roof_shape || 'flat', prim.roof_height || 0),
+        geo: buildingGeometry(prim.ring, prim.base, prim.roof),  // flat roofs (vertex budget)
         color: prim.fallback ? 0xb9a88f : 0xc9c2b4,
       });
     } else if (prim.type === 'street' || prim.type === 'railway') {
@@ -560,15 +609,17 @@ async function main() {
         color: colorFor(prim),
       });
     } else if (prim.type === 'area' || prim.type === 'junction') {
-      geoms.areas.push({ geo: slabGeometry(prim.rings, prim.height, dgmSample), color: colorFor(prim) });
+      // on-deck slabs skirt only to the deck bottom (the bridge deck itself is
+      // the extruded span; the space under it stays hollow)
+      const skirtTo = prim.kind === 'bridge' && prim.deck_bottom !== undefined ? prim.deck_bottom : null;
+      geoms.areas.push({
+        geo: slabGeometry(prim.rings, prim.height, dgmSample, prim.heights || null, skirtTo),
+        color: colorFor(prim),
+      });
     } else if (prim.type === 'bridge') {
+      // only the deck: an extruded slab of the researched typical thickness,
+      // spanning the cut - hollow underneath
       geoms.bridges.push({ geo: buildingGeometry(prim.ring, prim.deck_bottom, prim.deck, 'flat', 0), color: 0x8a8f98 });
-      for (const [x, z, ground] of prim.piers || []) {
-        const h = Math.max(0.5, prim.deck_bottom - ground);
-        const box = new THREE.BoxGeometry(1.4, h, 1.4);
-        box.translate(x, ground + h / 2, z);
-        geoms.bridges.push({ geo: box, color: 0x777d88 });
-      }
     }
     counts[prim.type + ':' + (prim.kind || '')] = (counts[prim.type + ':' + (prim.kind || '')] || 0) + 1;
   }

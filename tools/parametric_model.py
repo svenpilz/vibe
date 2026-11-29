@@ -194,11 +194,18 @@ class BridgeIndex:
 
 
 def deck_at(bindex, decks, e, n):
+    """Deck of the containing bridge; if the point is in no footprint, of the
+    nearest bridge by outline distance."""
     for i, poly in enumerate(bindex.polys):
         x0, y0, x1, y1 = bindex.bbox[i]
         if x0 <= e <= x1 and y0 <= n <= y1 and point_in_poly(e, n, poly):
             return decks[i]
-    return None
+    best, best_d = None, float('inf')
+    for i, poly in enumerate(bindex.polys):
+        d = dist_to_poly_edges(e, n, poly)
+        if d < best_d:
+            best, best_d = decks[i], d
+    return best
 
 
 def smoothstep(t):
@@ -424,26 +431,53 @@ def poly_cells_median(grid, poly, inset, mask=None):
     return median(out), len(out)
 
 
-def fit_area(rings, props, dgm, dom, canyon, bindex, decks, obj_mask):
-    """Classify one area:highway polygon and fit a single height for it."""
+def fit_area(rings, props, dgm, dom, canyon, bindex, decks, obj_mask, vcache=None):
+    """Classify one area:highway polygon and fit its height. Ground-level kinds
+    get per-vertex heights sampled from the DGM/canyon along the ring (multiple
+    samples per road, draped on the base layer); bridge kind gets the containing
+    bridge's deck per vertex. Returns (kind, height, info, heights_per_ring)."""
     poly = rings[0]
     pts = poly
     cls = props.get('area:highway') or props.get('highway') or ''
     vehicular = cls in VEHICULAR or bool(props.get('railway'))
     junction = props.get('junction') is not None or cls == 'junction'
     inside = bindex.frac_inside(pts)
+
+    def cached(e, n, h):
+        if vcache is None:
+            return h
+        key = (round(e, 3), round(n, 3))
+        if key in vcache:
+            return vcache[key]
+        vcache[key] = h
+        return h
+
+    def drape(rings_utm, grid, inside_bridge=False):
+        out = []
+        for ring in rings_utm:
+            hh = []
+            for e, n in ring:
+                if inside_bridge and bindex.contains(e, n, 0.0):
+                    hh.append(cached(e, n, sample(canyon, e, n)))
+                else:
+                    hh.append(cached(e, n, sample(grid, e, n)))
+            out.append(hh)
+        return out
+
     if str(props.get('layer')) == '1' and inside > 0.5:
-        cx = sum(p[0] for p in poly) / len(poly)
-        cy = sum(p[1] for p in poly) / len(poly)
-        d = deck_at(bindex, decks, cx, cy) or max(x for x in decks if x is not None)
-        return 'bridge', d, {'deck': d}
+        hh = [[cached(e, n, deck_at(bindex, decks, e, n) or 0.0) for e, n in ring]
+              for ring in rings]
+        d = median([h for ring in hh for h in ring])
+        return 'bridge', d, {'deck': d}, hh
     if inside > 0.5 and not neg_layer(props):
         # under a bridge deck: the DOM there is the deck - stay on the canyon DGM
-        h, _ = poly_cells_median(canyon, poly, INSET_M)
-        return 'under', h if h is not None else sample(canyon, *pts[0]), {}
+        hh = drape(rings, canyon, inside_bridge=True)
+        h = median([x for ring in hh for x in ring])
+        return 'under', h, {}, hh
     if neg_layer(props):
-        h, _ = poly_cells_median(canyon, poly, INSET_M)
-        return 'ground', h if h is not None else sample(canyon, *pts[0]), {}
+        hh = drape(rings, canyon, inside_bridge=True)
+        h = median([x for ring in hh for x in ring])
+        return 'ground', h, {}, hh
     if vehicular and min(bindex.dist_outline(e, n, RAMP_RADIUS) for e, n in pts) <= TOUCH_RADIUS:
         pts_d = [p for p in densify(pts, 5.0) if in_grid(dom[0], p[0], p[1])]
         if any(bindex.dist_outline(e, n, RAMP_RADIUS) <= RAMP_RADIUS
@@ -454,7 +488,7 @@ def fit_area(rings, props, dgm, dom, canyon, bindex, decks, obj_mask):
             # validate against the tracked DOM-DGM level difference: a ramp area
             # must actually be elevated, not merely touch a bridge
             if h is not None and g is not None and h - g >= 0.8:
-                return 'ramp', h, {'dom_median': h}
+                return 'ramp', h, {'dom_median': h}, None
     if vehicular:
         # viaduct / embankment: flat elevated plateau in the masked DOM
         h_hdr = dom[0]
@@ -468,11 +502,10 @@ def fit_area(rings, props, dgm, dom, canyon, bindex, decks, obj_mask):
                          min(h_hdr['ncols'], int((max(xs) - h_hdr['origin_x']) / cs - 0.5) + 3))
         if area_elevated(dom, dgm, poly, obj_mask, std=std):
             h = area_inset_dom_median(dom, poly, BRIDGE_BUFFER, mask=obj_mask)
-            return 'viaduct', h, {'dom_median': h}
-    h, _ = poly_cells_median(dgm, poly, INSET_M)
-    if h is None:
-        h = sample(dgm, *pts[0])
-    return 'junction' if junction else 'ground', h, {}
+            return 'viaduct', h, {'dom_median': h}, None
+    hh = drape(rings, dgm, inside_bridge=True)
+    h = median([x for ring in hh for x in ring])
+    return 'junction' if junction else 'ground', h, {}, hh
 
 
 def fallback_building_height(props):
@@ -689,7 +722,8 @@ def build_scene(mode='region'):
         rings = [project_ring(r) for r in geojson_rings(f)]
         if not rings:
             continue
-        kind, height, info = fit_area(rings, props, dgm, dom, canyon, bindex, decks, surf_mask)
+        kind, height, info, heights = fit_area(rings, props, dgm, dom, canyon, bindex, decks,
+                                               surf_mask, vcache)
         is_junction = props.get('junction') is not None or props.get('area:highway') == 'junction'
         prim = {'type': 'junction' if is_junction else 'area',
                 'rings': [to_local(r) for r in rings],
@@ -697,6 +731,8 @@ def build_scene(mode='region'):
                 'cls': props.get('area:highway'), 'kind': kind,
                 'layer': int(float(props.get('layer') or 0)),
                 'osm_id': props.get('osm_id')}
+        if heights is not None:
+            prim['heights'] = [[round(h, 3) for h in ring] for ring in heights]
         if info:
             prim['fit'] = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in info.items()}
         primitives.append(prim)

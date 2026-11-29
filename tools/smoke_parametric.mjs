@@ -63,7 +63,7 @@ for (const prim of scene.primitives) {
     }
     checkGeometry(mod.ribbonGeometry(prim.line, prim.heights, prim.width), `line ${prim.osm_id}`);
   } else if (prim.type === 'area' || prim.type === 'junction') {
-    checkGeometry(mod.slabGeometry(prim.rings, prim.height, dgmFlat), `area ${prim.osm_id}`);
+    checkGeometry(mod.slabGeometry(prim.rings, prim.height, dgmFlat, prim.heights || null), `area ${prim.osm_id}`);
   } else if (prim.type === 'bridge') {
     checkGeometry(mod.slabGeometry([prim.ring], prim.deck, dgmFlat), `bridge ${prim.osm_id}`);
   } else {
@@ -123,7 +123,7 @@ if (hollow === 0) throw new Error('deck not hollow: deckH must exceed driveH und
   for (const prim of scene.primitives) {
     if (prim.type === 'building') geoms.buildings.push({ geo: mod.buildingGeometry(prim.ring, prim.base, prim.roof, prim.roof_shape || 'flat', prim.roof_height || 0), color: 0xc9c2b4 });
     else if (prim.type === 'street' || prim.type === 'railway') geoms[prim.type === 'railway' ? 'railways' : 'streets'].push({ geo: mod.ribbonGeometry(prim.line, prim.heights, prim.width), color: 0x888888 });
-    else if (prim.type === 'area' || prim.type === 'junction') geoms.areas.push({ geo: mod.slabGeometry(prim.rings, prim.height, dgmFlat), color: 0x999999 });
+    else if (prim.type === 'area' || prim.type === 'junction') geoms.areas.push({ geo: mod.slabGeometry(prim.rings, prim.height, dgmFlat, prim.heights || null, prim.kind === 'bridge' && prim.deck_bottom !== undefined ? prim.deck_bottom : null), color: 0x999999 });
     else if (prim.type === 'bridge') geoms.bridges.push({ geo: mod.buildingGeometry(prim.ring, prim.deck_bottom, prim.deck, 'flat', 0), color: 0x8a8f98 });
   }
   for (const [name, items] of Object.entries(geoms)) {
