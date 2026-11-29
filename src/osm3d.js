@@ -70,16 +70,18 @@ export function renderable(props) {
 // the building maps to ground level there (domRoof - base < MIN_ROOF_M) - then it
 // was built after the DOM was captured and we fall back to a heuristic height
 // from OSM building:levels (levels x 3 m; height tag; researched typical height
-// for height-limited types - garage/garages 3 m, shed 2.5 m, bus shelter 2.5 m;
-// building=roof hovers 2.5 m over the layer below - ground if no other features -
-// else 3 levels). Height-limited types (bus shelters are building=yes +
-// amenity=shelter/shelter_type) are capped at their typical height, DOM outliers
-// included - they are one-level structures
+// for height-limited types - garage/garages 3 m, shed 2.5 m, bus shelter 2.5 m,
+// toilets 3 m; building=roof hovers 2.5 m over the layer below - ground if no
+// other features - else 3 levels). Height-limited types (bus shelters are
+// building=yes + amenity=shelter/shelter_type, toilets building=toilets +
+// amenity=toilets) are capped at their typical height, DOM outliers included -
+// they are one-level structures
 export const MIN_ROOF_M = 3.0;
-export const LOW_TYPE_HEIGHT_M = { garage: 3.0, garages: 3.0, shed: 2.5, shelter: 2.5 };
+export const LOW_TYPE_HEIGHT_M = { garage: 3.0, garages: 3.0, shed: 2.5, shelter: 2.5, toilets: 3.0 };
 export const ROOF_HOVER_FALLBACK_M = 2.5; // standard carport clear height 2.1-2.5 m
 function buildingTypeOf(props) {
   if (props.amenity === 'shelter' || props.shelter_type) return 'shelter';
+  if (props.amenity === 'toilets') return 'toilets';
   return String(props.building ?? props['building:part'] ?? '').toLowerCase();
 }
 export function roofHeightWithFallback(domRoof, base, props) {

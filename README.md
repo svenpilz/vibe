@@ -385,7 +385,9 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    flat roof / eaves ≤ 2.5 m), `building=shed` ≈ **2.5 m** (typical garden-shed
    ridge 2–2.5 m, 2.5 m planning cap), bus shelters (`amenity=shelter` /
    `shelter_type=public_transport`) ≈ **2.5 m** (regulatory minimum headroom
-   2.2 m under the eaves, roof ≈ 2.4–2.5 m). Their rendered height is **capped**
+   2.2 m under the eaves, roof ≈ 2.4–2.5 m), `amenity=toilets` mapped as
+   buildings (`building=toilets`) ≈ **3 m** (one level; sanitary rooms are
+   regulated at ≥ 2.5 m interior height). Their rendered height is **capped**
    at the typical value (DOM outliers included, since they are height-limited);
    `amenity`/`shelter_type` are kept in the buildings extract
    (`tools/extract_buildings.py`) so shelters — mapped as `building=yes` +

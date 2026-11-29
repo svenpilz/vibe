@@ -547,6 +547,9 @@ if (osm3d.roofHeightWithFallback(52.0, 45.0, { building: 'apartments' }) !== 52.
 // building=roof hovers over the layer below (ground if there are no other features)
 if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'roof' }) !== 47.5) fail.push('building=roof fallback must hover ~2.5 m above ground');
 if (osm3d.roofHeightWithFallback(52.0, 45.0, { building: 'roof' }) !== 52.0) fail.push('building=roof DOM height must not be capped (may sit on a taller building)');
+// amenity=toilets mapped as buildings: one level (~3 m), capped
+if (osm3d.roofHeightWithFallback(null, 45.0, { building: 'toilets', amenity: 'toilets' }) !== 48.0) fail.push('toilets fallback must be ~3 m (one level)');
+if (osm3d.roofHeightWithFallback(52.0, 45.0, { building: 'yes', amenity: 'toilets' }) !== 48.0) fail.push('toilets DOM roof must be capped at ~3 m');
 if (nArea !== expectedAreas) fail.push(`areas ${nArea} != ${expectedAreas} after dedupe`);
 if (dropped < 10) fail.push(`dedupe dropped only ${dropped} coincident area polygons`);
 if (renderFeatures.some(f => f.properties.osm_id === 1115383773)) fail.push('known duplicate area 1115383773 not deduped');
