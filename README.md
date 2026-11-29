@@ -48,8 +48,9 @@ plane, right-drag rotates around the point under the cursor**. Press **C**
 (or tick "drive car" in the panel) to switch to a small arcade **car**
 (GTA/Midtown-Madness style: W/S or ↑/↓ throttle & brake, A/D or ←/→ steer,
 Space handbrake drift, wheel = chase-camera distance, chase cam with
-speed-based FOV); the car follows the driving surface (deck on bridges,
-canyon ground under bridges, ramps near bridges). **C** or **Esc** switches
+speed-based FOV); the car follows the driving surface (deck on bridges while
+already at deck level — otherwise canyon ground **under** bridges, plain DGM
+**through building passages**, ramps near bridges). **C** or **Esc** switches
 back to the mouse controls, which are the default. Panel: terrain toggle (off by default —
 light-gray background; optional DGM / DOM / DOM-filtered / CNN-target
 terrain mesh), height-color mode (official palette), area/line toggles; hover
@@ -411,10 +412,14 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    `src/car.js` builds a primitive car and runs an arcade `CarSim`
    (velocity-vector model with grip/handbrake drift); the chase camera
    follows behind the car, wheels spin/steer, and the car's height, pitch and
-   roll come from the same driving-surface sampler the renderer uses
-   (`driveHeightAt` in `src/main.js`: deck median inside bridge polygons,
-   canyon-filled DGM under bridges, filtered DOM elsewhere, elevated masked
-   DOM on ramps within 120 m of a bridge outline). Terrain radio: off /
+   roll come from the same driving-surface rule the renderer uses
+   (`driveSurfaceHeight` in `src/osm3d.js`, called by `driveHeightAt` in
+   `src/main.js`): deck median inside bridge polygons only while the car is
+   already at deck level (at ground level under a bridge it drives on the
+   canyon-filled DGM), plain DGM inside `tunnel=building_passage` corridors
+   (the filtered DOM there is the roof), filtered DOM elsewhere, and elevated
+   masked DOM on ramps within 120 m of a bridge outline (never under bridges,
+   through passages or over buildings). Terrain radio: off /
    DGM / DOM / **DOM filtered (CNN elevations)** / **CNN training target** —
    the filtered views show the cleaned surface in height colors (filtered cells
    are filled with the ground-level elevation, not black): `domf` is the

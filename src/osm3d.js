@@ -273,6 +273,34 @@ export function onStructure(x, z, props, dgm, bridgePolys, kind = 'line', lineRa
   return false;
 }
 
+// driving surface for the arcade car at scene coords (x, z), mirroring the
+// feature height rules. o: {bridgePolys, deckMed, dgmS, domfS, canyonS,
+// domMedianAt, inBridge, inPassage, onBuilding} (samplers take easting/northing).
+// The deck median applies only while the car is already at deck level (it got
+// there via a ramp) - at ground level inside the bridge footprint the car
+// drives UNDER the bridge on the canyon-filled DGM. Inside a building-passage
+// corridor it stays on the DGM (the DOM/domf on a footprint is the roof). The
+// ramp rule (elevated masked DOM near a bridge outline) lifts the car onto the
+// deck, but never under a bridge, through a passage or over a building
+export function driveSurfaceHeight(x, z, carY, o) {
+  const e = x + ORIGIN[0];
+  const n = ORIGIN[1] - z;
+  for (let i = 0; i < o.bridgePolys.length; i++) {
+    if (o.deckMed[i] != null && pointInPoly(x, z, o.bridgePolys[i])
+        && Math.abs(carY - o.deckMed[i]) <= 1.0) return o.deckMed[i];
+  }
+  let h;
+  if (o.inBridge) h = o.canyonS(e, n);
+  else if (o.inPassage) h = o.dgmS(e, n);
+  else h = Math.max(o.domfS(e, n), o.dgmS(e, n));
+  if (!o.inBridge && !o.inPassage && !o.onBuilding
+      && distToBridgeOutline(x, z, o.bridgePolys) <= RAMP_RADIUS) {
+    const rampH = o.domMedianAt(e, n);
+    if (rampH - o.dgmS(e, n) >= 2.0 && rampH > h) h = rampH;
+  }
+  return h;
+}
+
 export function lineIsRamp(pts, props, dgmAt, domWindowMedianAt, bridgePolys) {
   const cls = props.highway ?? props['area:highway'];
   if (!VEHICULAR.has(cls)) return false;

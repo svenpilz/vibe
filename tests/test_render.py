@@ -452,6 +452,26 @@ class TestSampler(unittest.TestCase):
         for wid in ('264721657', '118432715'):
             self.assertIn(wid, smoke_js, f'smoke viewer must regression-check way/{wid}')
 
+    def test_car_drive_surface_wiring(self):
+        # the arcade car must use the shared driving-surface rule: deck only
+        # while already at deck level (under bridges the canyon ground wins),
+        # DGM through building-passage corridors, ramps near bridges
+        with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:
+            main_js = f.read()
+        with open(os.path.join(REPO, 'src', 'osm3d.js'), encoding='utf-8') as f:
+            osm3d_js = f.read()
+        with open(os.path.join(REPO, 'tools', 'smoke_viewer.mjs'), encoding='utf-8') as f:
+            smoke_js = f.read()
+        self.assertIn('driveSurfaceHeight(', main_js, 'driveHeightAt must use the shared rule in osm3d.js')
+        self.assertIn('passagePolys', main_js, 'the car must know the building-passage corridors')
+        self.assertIn('export function driveSurfaceHeight', osm3d_js)
+        self.assertIn('Math.abs(carY - o.deckMed[i]) <= 1.0', osm3d_js,
+                      'deck median only while the car is at deck level - under bridges the canyon ground wins')
+        self.assertIn('o.inPassage', osm3d_js, 'passage corridors force the car onto the DGM')
+        self.assertIn('driveSurfaceHeight', smoke_js, 'smoke viewer must exercise the car driving surface')
+        for wid in ('396510718', '4463288'):
+            self.assertIn(wid, smoke_js, f'smoke viewer must regression-check way/{wid} (bridge/ramp drive surface)')
+
     def test_dedupe_coincident_area_polygons(self):
         deduped = hf.dedupe_areas(self.osm)
         areas = [f for f in deduped['features']

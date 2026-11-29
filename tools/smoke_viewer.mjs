@@ -419,6 +419,71 @@ function groundYAt(e, n) {
   }
   if (!(nCutBuildings > 50)) fail0.push(`too few buildings with passage cutouts: ${nCutBuildings}`);
 }
+// car driving surface (driveSurfaceHeight): under a bridge at ground level the
+// car must stay on the canyon ground (not pop up to the deck); at deck level it
+// stays on the deck; through a building-passage corridor it is forced to the
+// DGM (the domf on a footprint is the roof); a ramp near the bridge still lifts
+{
+  const canyonS = makeSampler(harmH, harmVals);
+  const dS = (x, z, carY, inPassage, onBuilding = false) => osm3d.driveSurfaceHeight(x, z, carY, {
+    bridgePolys, deckMed,
+    dgmS, domfS, canyonS,
+    domMedianAt: (e, n) => osm3d.domWindowMedian(domS, e, n, 2, maskFn),
+    inBridge: osm3d.inBridgeMask(x, z, bridgePolys),
+    inPassage, onBuilding,
+  });
+  // Friedenauer Bruecke (way/396510718) center
+  const brf = osm.features.find(f => f.properties.osm_id === 396510718);
+  const bring = osm3d.projectRing(osm3d.ringsOf(brf)[0]);
+  const [bcx, bcz] = osm3d.polygonCentroid(bring);
+  const bE = bcx + osm3d.ORIGIN[0], bN = osm3d.ORIGIN[1] - bcz;
+  const bi = bridgePolys.findIndex(p => p.length && osm3d.pointInPoly(bcx, bcz, p));
+  const deck = deckMed[bi];
+  const canyon = canyonS(bE, bN);
+  const under = dS(bcx, bcz, canyon, false);
+  if (!(Math.abs(under - canyon) < 1.0 && under < deck - 2.0)) fail0.push(`car under the bridge must stay on the canyon ground, not the deck: ${under} vs canyon ${canyon} deck ${deck}`);
+  const onDeck = dS(bcx, bcz, deck, false);
+  if (!(Math.abs(onDeck - deck) < 0.5)) fail0.push(`car already at deck level must stay on the deck: ${onDeck} vs deck ${deck}`);
+  // passage corridor through building 118432715 (way/264721657): cutout center
+  const wf2 = osm.features.find(f => f.properties.osm_id === 264721657);
+  const b118 = bld.features.find(f => f.properties.osm_id === 118432715);
+  const ring118 = osm3d.projectRing(osm3d.ringsOf(b118)[0]);
+  const cuts118 = osm3d.passageCutouts(passageWays, ring118);
+  if (cuts118.length !== 1) fail0.push(`expected 1 cutout in building 118432715, got ${cuts118.length}`);
+  else {
+    const c = cuts118[0];
+    const inPass = clearPolys.some(p => osm3d.pointInPoly(c.cx, c.cz, p));
+    if (!inPass) fail0.push('cutout center not inside its corridor rect');
+    const cE = c.cx + osm3d.ORIGIN[0], cN = osm3d.ORIGIN[1] - c.cz;
+    const gd = dgmS(cE, cN);
+    const hPass = dS(c.cx, c.cz, gd, true);
+    if (!(Math.abs(hPass - gd) < 1.0)) fail0.push(`car through a building passage must stay on the DGM: ${hPass} vs dgm ${gd}`);
+    // sanity: on the footprint the domf is roof-high, so without the passage
+    // rule the car would be lifted onto the roof
+    const [ccx, ccz] = osm3d.polygonCentroid(ring118);
+    const ccE = ccx + osm3d.ORIGIN[0], ccN = osm3d.ORIGIN[1] - ccz;
+    const hRoof = dS(ccx, ccz, dgmS(ccE, ccN), false);
+    if (!(hRoof > dgmS(ccE, ccN) + 5)) fail0.push(`sanity: domf on the building footprint must be roof-high, got ${hRoof} vs dgm ${dgmS(ccE, ccN)}`);
+  }
+  // a ramp near the bridge (motorway_link way/4463288) still lifts the car
+  const rf = osm.features.find(f => f.properties.osm_id === 4463288);
+  const rpts = osm3d.projectRing(rf.geometry.coordinates);
+  let rBest = null, rBd = -1;
+  for (const [x, z] of rpts) {
+    const d = osm3d.distToBridgeOutline(x, z, bridgePolys);
+    if (d <= osm3d.RAMP_RADIUS && !osm3d.inBridgeMask(x, z, bridgePolys) && d > rBd) {
+      rBd = d; rBest = [x, z];
+    }
+  }
+  if (!rBest) fail0.push('no ramp sample point near the bridge found');
+  else {
+    const [rx, rz] = rBest;
+    const re = rx + osm3d.ORIGIN[0], rn = osm3d.ORIGIN[1] - rz;
+    const rd = dgmS(re, rn);
+    const rh = dS(rx, rz, rd, false);
+    if (!(rh > rd + 1.5)) fail0.push(`ramp near the bridge must lift the car onto it: ${rh} vs dgm ${rd}`);
+  }
+}
 if (!(cnnMin > 20 && cnnMax < 120)) fail0.push(`CNN elevation range implausible: ${cnnMin}..${cnnMax}`);
 const lamp = objs.features.find(f => {
   if (f.properties.highway !== 'street_lamp') return false;

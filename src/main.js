@@ -9,7 +9,7 @@ import {
   buildGroundMesh, buildBuildingGeometry, rasterizePolysMask,
   polygonCentroid, ringsOf, renderable, roofHeightWithFallback, inBridgeMask,
   pointInPoly, distToBridgeOutline, RAMP_RADIUS,
-  passageCutouts, cutoutRect, passageHeightM,
+  passageCutouts, cutoutRect, passageHeightM, driveSurfaceHeight,
 } from './osm3d.js';
 
 const splashEl = document.getElementById('splash');
@@ -63,6 +63,8 @@ let osmGroup = new THREE.Group();
 let maskFn = null;
 let renderFeatures = null;
 let assignOptsFn = null;
+let passagePolys = []; // building-passage corridor rects (scene coords)
+let buildingMask = null; // Uint8 ground-cutout mask over the region grid
 
 // drive mode: a small arcade car (GTA/Midtown-Madness style) explored from a
 // chase camera; mouse OrbitControls stay the default and take over again on exit
@@ -81,23 +83,22 @@ function updateHelp() {
     : 'Controls: left-drag pan \u00b7 right-drag rotate around cursor \u00b7 wheel zoom at cursor \u00b7 C drive the car';
 }
 
-// driving surface height at scene coords (x, z), mirroring the height assigner:
-// deck median on bridge polygons, canyon-filled DGM under bridges, filtered DOM
-// elsewhere, and the elevated masked-DOM surface on ramps near a bridge
+// driving surface height at scene coords (x, z) for the arcade car, via the
+// shared rule driveSurfaceHeight in src/osm3d.js: deck on a bridge only while
+// the car is already at deck level (otherwise it drives UNDER the bridge on the
+// canyon-filled DGM), plain DGM through building-passage corridors (the domf
+// there would be the roof), filtered DOM elsewhere, ramps near bridges
 function driveHeightAt(x, z) {
   const e = x + ORIGIN[0];
   const n = ORIGIN[1] - z;
-  for (let i = 0; i < bridgePolys.length; i++) {
-    if (deckMed[i] != null && pointInPoly(x, z, bridgePolys[i])) return deckMed[i];
-  }
-  let h;
-  if (inBridgeMask(x, z, bridgePolys)) h = samplers.dgmCanyon(e, n);
-  else h = Math.max(samplers.domf(e, n), samplers.dgm(e, n));
-  if (distToBridgeOutline(x, z, bridgePolys) <= RAMP_RADIUS) {
-    const rampH = domWindowMedian(samplers.dom, e, n, 2, maskFn);
-    if (rampH - samplers.dgm(e, n) >= 2.0 && rampH > h) h = rampH;
-  }
-  return h;
+  return driveSurfaceHeight(x, z, carSim.y, {
+    bridgePolys, deckMed,
+    dgmS: samplers.dgm, domfS: samplers.domf, canyonS: samplers.dgmCanyon,
+    domMedianAt: (ee, nn) => domWindowMedian(samplers.dom, ee, nn, 2, maskFn),
+    inBridge: inBridgeMask(x, z, bridgePolys),
+    inPassage: passagePolys.some((p) => pointInPoly(x, z, p)),
+    onBuilding: !!(buildingMask && maskAt(buildingMask, grids.dom.header, e, n)),
+  });
 }
 
 function setCarMode(on) {
@@ -508,6 +509,7 @@ function wireUi() {
       bldCuts.set(f, cuts);
       for (const c of cuts) clearPolys.push(cutoutRect(c));
     }
+    passagePolys = clearPolys; // the car stays on the ground inside these corridors
     // DOM-filtered everywhere at ground level, EXCEPT under bridge footprints:
     // there the canyon-filled (rim-interpolated) DGM is used instead of the deck.
     // The mask is the bridge polygon + BRIDGE_BUFFER (inBridgeMask, the same mask
@@ -586,6 +588,7 @@ function wireUi() {
     // with the filtered DOM + 3x3 min filter, always >= GROUND_OFFSET below
     // every OSM feature -> no z-fighting
     const bmask = rasterizePolysMask(dom.header, bldRings, clearPolys);
+    buildingMask = bmask;
     setSplash('building the ground layer mesh (adaptive resolution)…');
     await tick();
     groundMesh = new THREE.Mesh(
