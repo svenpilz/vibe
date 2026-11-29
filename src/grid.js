@@ -1,16 +1,31 @@
+// GitHub Pages answers 503/502 while a redeploy swaps the site - retry those
+// (and network hiccups) with backoff; 4xx other than 429 are permanent
+async function fetchRetry(url, attempts = 4) {
+  let lastErr = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return r;
+      lastErr = new Error(`${url}: HTTP ${r.status}`);
+      if (r.status < 500 && r.status !== 429) throw lastErr;
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e; // permanent errors: do not retry
+      lastErr = e;
+    }
+    await new Promise((res) => setTimeout(res, 1000 * (i + 1)));
+  }
+  throw lastErr;
+}
+
 export async function loadJson(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  const r = await fetchRetry(url);
   return r.json();
 }
 
 export async function loadGrid(base) {
   const [header, buf] = await Promise.all([
     loadJson(`${base}.json`),
-    fetch(`${base}.bin`).then((r) => {
-      if (!r.ok) throw new Error(`${base}.bin: HTTP ${r.status}`);
-      return r.arrayBuffer();
-    }),
+    fetchRetry(`${base}.bin`).then((r) => r.arrayBuffer()),
   ]);
   const n = header.ncols * header.nrows;
   if (buf.byteLength !== n * 4) throw new Error(`${base}.bin: expected ${n * 4} bytes, got ${buf.byteLength}`);
@@ -20,10 +35,7 @@ export async function loadGrid(base) {
 export async function loadU8(base) {
   const [header, buf] = await Promise.all([
     loadJson(`${base}.json`),
-    fetch(`${base}.bin`).then((r) => {
-      if (!r.ok) throw new Error(`${base}.bin: HTTP ${r.status}`);
-      return r.arrayBuffer();
-    }),
+    fetchRetry(`${base}.bin`).then((r) => r.arrayBuffer()),
   ]);
   const n = header.ncols * header.nrows;
   if (buf.byteLength !== n) throw new Error(`${base}.bin: expected ${n} bytes, got ${buf.byteLength}`);
