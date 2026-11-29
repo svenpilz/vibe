@@ -479,9 +479,24 @@ function deckAt(x, z, bridgePolys, deckMed) {
   return undefined;
 }
 
-export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePolys, deckMed, maskFn = null, dgmUbSampler = null) {
+// deck median of the bridge polygon containing the point, else of the nearest
+// polygon within BRIDGE_BUFFER (abutment vertices in the buffer zone)
+function deckAtBuffered(x, z, bridgePolys, deckMed) {
+  let bestD = Infinity;
+  let best;
+  for (let i = 0; i < bridgePolys.length; i++) {
+    if (pointInPoly(x, z, bridgePolys[i])) return deckMed[i];
+    const d = distToPolyEdges(x, z, bridgePolys[i]);
+    if (d <= BRIDGE_BUFFER && d < bestD) { bestD = d; best = deckMed[i]; }
+  }
+  return best;
+}
+
+export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePolys, deckMed, maskFn = null, dgmUbSampler = null, domfRawSampler = null) {
   // dgmUbSampler: harmonic DGM used under the bridge footprint (the raw DGM is
-  // not robust there); features under the bridge sit on the filled ground
+  // not robust there); features under the bridge sit on the filled ground.
+  // domfRawSampler: the raw CNN filtered-DOM grid (domfSampler is canyon-filled
+  // under bridges); used for abutment vertices at deck level inside the mask
   const med = deckMed.filter((m) => m !== null);
   const deckRef = med.length ? Math.max(...med) : null;
   // shared-vertex cache: OSM nodes shared by adjacent objects must render at the
@@ -517,13 +532,22 @@ export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePo
       // default elevation: the filtered DOM (objects masked back to DGM); under
       // the bridge footprint and for negative layers the DGM stays authoritative.
       // building_passage ways run through a building at ground level: the
-      // filtered DOM on the footprint is the roof, so they always take the DGM
+      // filtered DOM on the footprint is the roof, so they always take the DGM.
+      // Exception: an abutment/rim vertex whose own ground is at deck level (DGM
+      // within STRUCT_DIFF of the containing/nearest bridge's deck median) is not
+      // in the cut - it keeps the DOM-filtered elevation from the raw CNN grid, so
+      // ground-level segments adjacent to a bridge-tagged segment do not drop to
+      // the cut floor at their shared abutment nodes
       let h = dgm;
-      if (inBridgeMask(x, z, bridgePolys) && dgmUbSampler) h = dgmUbSampler(se, sn);
-      else if (domfSampler && !isBuildingPassage(props)) {
-        let neg = false;
-        try { neg = props.layer !== undefined && props.layer !== null && parseFloat(props.layer) < 0; } catch (err) { neg = false; }
-        if (!neg && !inBridgeMask(x, z, bridgePolys)) h = Math.max(domfSampler(se, sn), dgm);
+      let neg = false;
+      try { neg = props.layer !== undefined && props.layer !== null && parseFloat(props.layer) < 0; } catch (err) { neg = false; }
+      if (inBridgeMask(x, z, bridgePolys)) {
+        const deck = deckAtBuffered(x, z, bridgePolys, deckMed);
+        if (deck !== null && deck !== undefined && dgm >= deck - STRUCT_DIFF && domfRawSampler && !neg && !isBuildingPassage(props)) {
+          h = Math.max(domfRawSampler(se, sn), dgm);
+        } else if (dgmUbSampler) h = dgmUbSampler(se, sn);
+      } else if (domfSampler && !neg && !isBuildingPassage(props)) {
+        h = Math.max(domfSampler(se, sn), dgm);
       }
       result = { height: h, dgm, dom, onBridge: false };
     } else {

@@ -289,8 +289,16 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    sampled at the vertex (2 m inset for polygons) — so residential roads render
    exactly flat at the DGM, while embankments/bridges follow the DOM. Exception:
    inside the bridge footprint (without `layer=1`) and for negative `layer` the
-   **DGM** stays authoritative, so the motorway passing *under* the bridge renders
-   at ground level.
+   **canyon-filled DGM** stays authoritative, so the motorway passing *under* the
+   bridge renders at ground level. Carve-out for abutments: an in-mask vertex whose
+   own ground is at deck level (raw DGM within 2 m of the containing/nearest
+   bridge polygon's deck median, `deck_at_buffered`) is not in the cut — it keeps
+   the filtered-DOM elevation (raw CNN grid; `domf` is canyon-filled under
+   bridges), so e.g. the ground-level rail segments way/4431761 / way/4517399 do
+   not drop to the cut floor at the abutment nodes they share with the
+   `bridge=yes` segment way/4449243 (rail bridge way/341989076, deck ~45.2 m vs
+   cut floor ~40 m). Vertices deeper than 2 m below the deck keep the canyon
+   ground, so the under-bridge motorway is unaffected.
    **Safety margin against height jumps**: for polygon vertices the elevation is
    sampled at a point pulled ~2 m toward the polygon interior (verified inside,
    halving fallback) instead of exactly at the boundary vertex, so neighboring

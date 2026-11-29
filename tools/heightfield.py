@@ -914,6 +914,21 @@ def deck_at(e, n, bridge_polys, deck_med):
     return None
 
 
+def deck_at_buffered(e, n, bridge_polys, deck_med, buffer_m=BRIDGE_BUFFER):
+    """Deck median of the bridge polygon containing the point, else of the
+    nearest polygon within buffer_m (abutment vertices in the buffer zone)."""
+    best_d = None
+    best = None
+    for i, poly in enumerate(bridge_polys):
+        if point_in_poly(e, n, poly):
+            return deck_med[i]
+        d = dist_to_poly_edges(e, n, poly)
+        if d <= buffer_m and (best_d is None or d < best_d):
+            best_d = d
+            best = deck_med[i]
+    return best
+
+
 def _neg_layer(props):
     layer = props.get('layer')
     try:
@@ -961,9 +976,18 @@ def assign_height(dgm_grid, dom_grid, e, n, props, bridge_polys, deck_med, buffe
         # default elevation: the filtered DOM (objects masked back to DGM); under
         # the bridge footprint and for negative layers the DGM stays authoritative
         # (the canyon-filled DGM there, if given - raw DGM is not robust under
-        # bridges)
+        # bridges). Exception: an abutment/rim vertex whose own ground is at deck
+        # level (DGM within STRUCT_DIFF of the containing/nearest bridge's deck
+        # median) is not in the cut - it keeps the DOM-filtered elevation, so e.g.
+        # the ground-level segments adjacent to a bridge-tagged rail segment do
+        # not drop to the cut floor at their shared abutment nodes
         if in_bridge_mask(e, n, bridge_polys, buffer_m):
-            height = sample(dgm_canyon_grid, se, sn) if dgm_canyon_grid is not None else dgm
+            deck = deck_at_buffered(e, n, bridge_polys, deck_med, buffer_m)
+            if deck is not None and dgm >= deck - STRUCT_DIFF \
+                    and domf_grid is not None and not _neg_layer(props):
+                height = max(sample(domf_grid, se, sn), dgm)
+            else:
+                height = sample(dgm_canyon_grid, se, sn) if dgm_canyon_grid is not None else dgm
         elif domf_grid is not None and not _neg_layer(props):
             height = max(sample(domf_grid, se, sn), dgm)
         else:

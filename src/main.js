@@ -548,6 +548,9 @@ function wireUi() {
       }
     }
     samplers.domf = makeSampler(domfGround);
+    // raw CNN filtered-DOM grid (not canyon-overwritten under bridges): used for
+    // abutment vertices at deck level inside the bridge mask
+    samplers.cnn = makeSampler(cnnHeight);
     grids.domf = domfGround;
     luts.domf = luts.dom;
     grids.domt = trainTarget;
@@ -562,7 +565,7 @@ function wireUi() {
       margin: 4,
     };
     deckMed = deckMedians(samplers.dom, dom, bridgePolys, maskFn);
-    assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmCanyon);
+    assign = makeHeightAssigner(samplers.dgm, samplers.dom, samplers.domf, bridgePolys, deckMed, maskFn, samplers.dgmCanyon, samplers.cnn);
     assignOptsFn = () => ({
       colorFor,
       // area medians skip object cells AND cells under bridge footprints (the

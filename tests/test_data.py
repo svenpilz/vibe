@@ -448,6 +448,7 @@ class TestElevatedAreasDom(unittest.TestCase):
         cls.dom_h, cls.dom = load_grid('dom_osm_region')
         cls.dgm_h, cls.dgm = load_grid('dgm_osm_region')
         cls.canyon_h, cls.canyon = load_grid('dgm_canyon_osm_region')
+        cls.cnn_h, cls.cnn = load_grid('dom_cnn_height_osm_region')
         cls.osm = hf.dedupe_areas(hf.load_osm())
         cls.bridges = hf.bridge_polygons(cls.osm)
         cls.geom = hf.build_dom_mask((cls.dom_h, cls.dom), hf.load_objects())
@@ -509,6 +510,74 @@ class TestElevatedAreasDom(unittest.TestCase):
         self.assertFalse(hf.area_on_dom(poly, props, (self.dgm_h, self.dgm), (self.dom_h, self.dom),
                                        self.bridges, dom_mask=self.geom),
                          'ground-level residential area must not be lifted')
+
+    def way_pts(self, wid):
+        f = next(f for f in self.osm['features'] if f['properties'].get('osm_id') == wid)
+        return f['properties'], [wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
+
+    def test_rail_abutments_stay_at_deck_level(self):
+        # way/4431761, way/4449243 (bridge=yes, layer=1) and way/4517399 are adjacent
+        # segments of one light_rail track crossing the rail bridge way/341989076
+        # (deck median ~45.2 m, DGM in the cut below ~39-40 m). The abutment nodes
+        # shared with the bridge-tagged segment lie inside the bridge footprint
+        # mask: they must render at deck level, not drop to the canyon-filled cut
+        # floor (~43.7 m), so all three ways line up
+        hf = self.hf
+        cache = {}
+        at_node = {}
+        for wid in (4431761, 4449243, 4517399):
+            props, pts = self.way_pts(wid)
+            self.assertEqual(props.get('railway'), 'light_rail')
+            ramp = hf.line_is_ramp(pts, props, (self.dgm_h, self.dgm), (self.dom_h, self.dom), self.bridges)
+            self.assertFalse(ramp, 'railway lines are never ramp lines')
+            for e, n in pts:
+                a = hf.assign_height((self.dgm_h, self.dgm), (self.dom_h, self.dom), e, n, props,
+                                     self.bridges, self.deck_med, kind='line', line_ramp=ramp,
+                                     domf_grid=(self.cnn_h, self.cnn),
+                                     dgm_canyon_grid=(self.canyon_h, self.canyon), cache=cache)
+                at_node.setdefault((round(e, 3), round(n, 3)), []).append((wid, a))
+        bridge_props, bridge_pts = self.way_pts(4449243)
+        self.assertEqual(bridge_props.get('bridge'), 'yes')
+        deck = hf.deck_at_buffered(bridge_pts[0][0], bridge_pts[0][1], self.bridges, self.deck_med)
+        self.assertAlmostEqual(deck, 45.21, delta=0.2)
+        for e, n in bridge_pts:
+            entries = at_node[(round(e, 3), round(n, 3))]
+            self.assertEqual(len(entries), 2, 'abutment node must be shared by the bridge way and a ground way')
+            if entries[0][0] == 4449243:
+                _, a_bridge = entries[0]
+                w_ground, a_ground = entries[1]
+            else:
+                w_ground, a_ground = entries[0]
+                _, a_bridge = entries[1]
+            self.assertNotEqual(w_ground, 4449243)
+            self.assertTrue(a_bridge['on_bridge'])
+            self.assertFalse(a_ground['on_bridge'])
+            self.assertAlmostEqual(a_bridge['height'], deck, delta=0.5)
+            self.assertGreater(a_ground['height'], 44.5,
+                               'abutment vertex must not drop to the canyon cut floor (~43.7 m)')
+            self.assertLess(abs(a_ground['height'] - a_bridge['height']), 0.5,
+                            'shared abutment node: ground way and bridge way must line up')
+        # the far end of way/4517399 (node 27186925) sits in the 2 m buffer of the
+        # rail bridge way/341989070 (deck ~42.5 m), shared with bridge=yes way/4517398
+        props, pts = self.way_pts(4517399)
+        a0 = hf.assign_height((self.dgm_h, self.dgm), (self.dom_h, self.dom), pts[0][0], pts[0][1], props,
+                              self.bridges, self.deck_med, kind='line',
+                              domf_grid=(self.cnn_h, self.cnn),
+                              dgm_canyon_grid=(self.canyon_h, self.canyon))
+        self.assertGreater(a0['height'], 41.5, 'buffer-zone abutment must not drop to the canyon (~40.3 m)')
+
+    def test_under_bridge_cut_floor_unchanged(self):
+        # a vertex genuinely in the cut under the main bridge (DGM more than
+        # STRUCT_DIFF below the deck) keeps the canyon-filled ground even with the
+        # filtered DOM available
+        hf = self.hf
+        be, bn = hf.BRIDGE_E, hf.BRIDGE_N
+        a = hf.assign_height((self.dgm_h, self.dgm), (self.dom_h, self.dom), be, bn, {},
+                             self.bridges, self.deck_med,
+                             domf_grid=(self.cnn_h, self.cnn),
+                             dgm_canyon_grid=(self.canyon_h, self.canyon))
+        self.assertFalse(a['on_bridge'])
+        self.assertAlmostEqual(a['height'], hf.sample((self.canyon_h, self.canyon), be, bn), places=3)
 
 
 class TestOsmData(unittest.TestCase):
