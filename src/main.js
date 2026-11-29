@@ -9,6 +9,7 @@ import {
   buildGroundMesh, buildBuildingGeometry, rasterizePolysMask,
   polygonCentroid, ringsOf, renderable, roofHeightWithFallback, inBridgeMask,
   pointInPoly, distToBridgeOutline, RAMP_RADIUS,
+  passageCutouts, cutoutRect, passageHeightM,
 } from './osm3d.js';
 
 const splashEl = document.getElementById('splash');
@@ -341,7 +342,7 @@ async function rebuildOsm() {
       await tick();
     }
     const p = f.properties;
-    if (!renderable(p)) continue; // no tunnels, no private ways
+    if (!renderable(p)) continue; // no tunnels except building_passage, no private ways
     const isArea = 'area:highway' in p || p['man_made'] === 'bridge' || ('railway' in p && f.geometry.type === 'Polygon');
     const isLine = ('highway' in p || 'railway' in p) && f.geometry.type === 'LineString';
     if (isArea && !state.showAreas) continue;
@@ -475,6 +476,38 @@ function wireUi() {
     // bridge polygons in scene coordinates - needed BEFORE the ground-grid
     // overwrite below (the canyon fill must know where the bridges are)
     bridgePolys = buildBridgePolys(osm);
+    // buildings rendered as prisms; buildings with building:parts render as one
+    // prism per part (each with its own DOM roof height) - the parent footprint
+    // is then covered by the part cutouts. Plain buildings get one prism.
+    const inGrid = (ring) => {
+      const [cx, cz] = polygonCentroid(ring);
+      const e = cx + ORIGIN[0], n = ORIGIN[1] - cz;
+      return e >= dom.header.origin_x && e < dom.header.origin_x + dom.header.ncols * dom.header.cellsize
+        && n >= dom.header.origin_y && n < dom.header.origin_y + dom.header.nrows * dom.header.cellsize;
+    };
+    const bldFeats = bldData.features
+      .map((f) => [f, projectRing(ringsOf(f)[0])])
+      .filter(([, ring]) => inGrid(ring));
+    const isPart = ([f]) => !!f.properties.building_part;
+    const hasParts = ([f]) => !!f.properties.has_parts;
+    const renderFeats = bldFeats.filter((bf) => isPart(bf) || !hasParts(bf));
+    // the ground cutout covers ALL building footprints - incl. has_parts
+    // parents, whose parts need not tile the whole parent
+    const bldRings = bldFeats.map(([, ring]) => ring);
+    // tunnel=building_passage ways pass through buildings at ground level: they
+    // render on the ground, and every building they cross gets a cutout starting
+    // at ground level, along the way tangent (passageCutouts in src/osm3d.js)
+    const passageWays = renderFeatures
+      .filter((f) => f.properties.tunnel === 'building_passage' && f.geometry.type === 'LineString' && renderable(f.properties))
+      .map((f) => ({ props: f.properties, pts: projectRing(f.geometry.coordinates) }));
+    const bldCuts = new Map(); // building feature -> passage cutouts
+    const clearPolys = []; // passage corridors: the ground layer stays inside them
+    for (const [f, ring] of bldFeats) {
+      const cuts = passageCutouts(passageWays, ring);
+      if (!cuts.length) continue;
+      bldCuts.set(f, cuts);
+      for (const c of cuts) clearPolys.push(cutoutRect(c));
+    }
     // DOM-filtered everywhere at ground level, EXCEPT under bridge footprints:
     // there the canyon-filled (rim-interpolated) DGM is used instead of the deck.
     // The mask is the bridge polygon + BRIDGE_BUFFER (inBridgeMask, the same mask
@@ -484,6 +517,14 @@ function wireUi() {
     setSplash('masking bridge footprints in the ground grid with the canyon-filled DGM…');
     await tick();
     const domfGround = { header: dom.header, values: new Float32Array(cnnHeight.values) };
+    // building-passage corridors keep the plain DGM in the ground grid (the
+    // filtered DOM on a building footprint is the roof, so the passage floor
+    // would float at roof height); the bridge overwrite below wins where both apply
+    if (clearPolys.length) {
+      const pmask = rasterizePolysMask(dom.header, clearPolys);
+      const dgmVals = dgm.values;
+      for (let i = 0; i < pmask.length; i++) if (pmask[i]) domfGround.values[i] = dgmVals[i];
+    }
     for (const poly of bridgePolys) {
       const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
       const pad = Math.ceil(2.5 / dom.header.cellsize) + 1; // cover the BRIDGE_BUFFER around the polygon
@@ -539,30 +580,12 @@ function wireUi() {
     await tick();
     const roadGround = new Uint8Array(dom.header.ncols * dom.header.nrows);
     const featH = buildFeatureHeightGrid(dom.header, renderFeatures, assign, assignOptsFn(), roadGround);
-    // virtual placeholder ground (grass) with building holes; base = canyon-filled
-    // DGM (bridge hole filled along the cut centerline, so no DGM artifacts under
-    // the bridge) in min() with the filtered DOM + 3x3 min filter, always >=
-    // GROUND_OFFSET below every OSM feature -> no z-fighting
-    const inGrid = (ring) => {
-      const [cx, cz] = polygonCentroid(ring);
-      const e = cx + ORIGIN[0], n = ORIGIN[1] - cz;
-      return e >= dom.header.origin_x && e < dom.header.origin_x + dom.header.ncols * dom.header.cellsize
-        && n >= dom.header.origin_y && n < dom.header.origin_y + dom.header.nrows * dom.header.cellsize;
-    };
-    const bldFeats = bldData.features
-      .map((f) => [f, projectRing(ringsOf(f)[0])])
-      .filter(([, ring]) => inGrid(ring));
-    // buildings with building:parts are rendered as one prism per part (each
-    // with its own DOM roof height). Plain buildings get one prism. The ground
-    // cutout must cover ALL building footprints - including has_parts parents,
-    // whose parts need not tile the whole parent (e.g. way/118555610 has only a
-    // small roof part): otherwise the ground slab at the DOM roof height covers
-    // the building.
-    const isPart = ([f]) => !!f.properties.building_part;
-    const hasParts = ([f]) => !!f.properties.has_parts;
-    const renderFeats = bldFeats.filter((bf) => isPart(bf) || !hasParts(bf));
-    const bldRings = bldFeats.map(([, ring]) => ring);
-    const bmask = rasterizePolysMask(dom.header, bldRings);
+    // virtual placeholder ground (grass) with building holes (but not inside the
+    // building-passage corridors); base = canyon-filled DGM (bridge hole filled
+    // along the cut centerline, so no DGM artifacts under the bridge) in min()
+    // with the filtered DOM + 3x3 min filter, always >= GROUND_OFFSET below
+    // every OSM feature -> no z-fighting
+    const bmask = rasterizePolysMask(dom.header, bldRings, clearPolys);
     setSplash('building the ground layer mesh (adaptive resolution)…');
     await tick();
     groundMesh = new THREE.Mesh(
@@ -581,7 +604,11 @@ function wireUi() {
       // DOM roof height, or the building:levels heuristic if the footprint maps
       // to ground level in the DOM (building newer than the DOM capture)
       const roof = roofHeightWithFallback(domRoof, base, f.properties);
-      for (const g of buildBuildingGeometry(ring, roof, base)) {
+      // passage cutouts: from ground level (base) up to the passage height
+      // (way height tag, else the default), clamped to the roof
+      const cuts = (bldCuts.get(f) || [])
+        .map((c) => ({ ...c, top: Math.min(base + passageHeightM(c.props), roof) }));
+      for (const g of buildBuildingGeometry(ring, roof, base, cuts)) {
         const m = new THREE.Mesh(g, bldMat);
         m.renderOrder = 4;
         scene.add(m);

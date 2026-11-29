@@ -75,7 +75,7 @@ const dropped = osm.features.length - renderFeatures.length;
 let nArea = 0, nLine = 0, nBridge = 0, nRail = 0; const errors = []; const boxes = [];
 for (const f of renderFeatures) {
   const p = f.properties;
-  if (!osm3d.renderable(p)) continue; // no tunnels, no private ways
+  if (!osm3d.renderable(p)) continue; // no tunnels except building_passage, no private ways
   const isArea = 'area:highway' in p || p['man_made'] === 'bridge' || ('railway' in p && f.geometry.type === 'Polygon');
   const isLine = ('highway' in p || 'railway' in p) && f.geometry.type === 'LineString';
   if (!isArea && !isLine) continue;
@@ -130,7 +130,21 @@ const nParts = bld.features.filter((f) => f.properties.building_part).length;
 const nParents = bld.features.filter((f) => f.properties.has_parts).length;
 if (nParts < 100 || nParents < 50) fail0.push(`building:parts not extracted/linked: ${nParts} parts, ${nParents} parents`);
 const bldRings = bld.features.map((f) => osm3d.projectRing(osm3d.ringsOf(f)[0]));
-const bmask = osm3d.rasterizePolysMask(domH, bldRings);
+// tunnel=building_passage ways (mirrors src/main.js): rendered at ground level,
+// with a cutout corridor in every building they cross; the ground layer stays
+// inside the corridors
+const passageWays = renderFeatures
+  .filter((f) => f.properties.tunnel === 'building_passage' && f.geometry.type === 'LineString' && osm3d.renderable(f.properties))
+  .map((f) => ({ props: f.properties, pts: osm3d.projectRing(f.geometry.coordinates) }));
+const clearPolys = [];
+let nCutBuildings = 0;
+for (const ring of bldRings) {
+  const cuts = osm3d.passageCutouts(passageWays, ring);
+  if (!cuts.length) continue;
+  nCutBuildings++;
+  for (const c of cuts) clearPolys.push(osm3d.cutoutRect(c));
+}
+const bmask = osm3d.rasterizePolysMask(domH, bldRings, clearPolys);
 const bcells = bmask.reduce((a, b) => a + b, 0);
 if (bcells < 20000) fail0.push(`building cutout mask too small: ${bcells}`);
 // canyon-filled DGM: bridge area masked, hole interpolated orthogonal to the bridge tangent (no nodata inside bridge footprint)
@@ -158,6 +172,12 @@ if (holeBad > 0) fail0.push(`canyon-filled DGM has ${holeBad} nodata cells insid
 // bridge-footprint cells overwritten by the canyon-filled DGM (ground under
 // bridges = interpolated ground, not deck)
 const domfGroundVals = new Float32Array(cnnVals);
+// passage corridors keep the plain DGM in the ground grid (the filtered DOM on a
+// building footprint is the roof); the bridge overwrite below wins where both apply
+if (clearPolys.length) {
+  const pmask = osm3d.rasterizePolysMask(domH, clearPolys);
+  for (let i = 0; i < pmask.length; i++) if (pmask[i]) domfGroundVals[i] = dgmVals[i];
+}
 for (const poly of bridgePolys) {
   const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
   const pad = Math.ceil(2.5 / domH.cellsize) + 1;
@@ -301,7 +321,7 @@ function groundYAt(e, n) {
       || p['area:highway'] === 'motorway' || p['area:highway'] === 'motorway_link';
     const isRail = !!p.railway;
     if (!isMw && !isRail) continue;
-    if (p.tunnel !== undefined && p.tunnel !== null && String(p.tunnel) !== 'no') continue;
+    if (p.tunnel !== undefined && p.tunnel !== null && String(p.tunnel) !== 'no' && String(p.tunnel) !== 'building_passage') continue;
     if (p.access === 'private') continue;
     const kind = f.geometry.type === 'LineString' ? 'line' : 'area';
     const coords = f.geometry.type === 'LineString' ? f.geometry.coordinates
@@ -318,6 +338,86 @@ function groundYAt(e, n) {
   }
   if (nBelow < 50) fail0.push(`too few under-bridge motorway/railway sample points to verify (${nBelow})`);
   if (badUb > 0) fail0.push(`under-bridge motorways/railways not at ground level: ${badUb} of ${nDeck + nBelow} samples bad (below ${nBelow}, deck ${nDeck})`);
+}
+// building passages end-to-end: way/264721657 (Ceciliengaerten, living_street)
+// crosses building 118432715 - the way must render at ground level there (the
+// filtered DOM on the footprint is the roof), and the building must get a cutout
+// starting at ground level along the way tangent
+{
+  const wf = osm.features.find(f => f.properties.osm_id === 264721657);
+  if (!wf || wf.properties.tunnel !== 'building_passage') fail0.push('example way/264721657 is not a building_passage in the data');
+  else {
+    const bf = bld.features.find(f => f.properties.osm_id === 118432715);
+    if (!bf) fail0.push('building 118432715 (crossed by way/264721657) not in the buildings geojson');
+    else {
+      const ring = osm3d.projectRing(osm3d.ringsOf(bf)[0]);
+      const [ccx, ccz] = osm3d.polygonCentroid(ring);
+      const ce = ccx + osm3d.ORIGIN[0], cn = osm3d.ORIGIN[1] - ccz;
+      const dgmC = dgmS(ce, cn), domC = domS(ce, cn);
+      if (!(domC - dgmC > 5)) fail0.push(`building centroid should be roof-high in the DOM: dom ${domC} vs dgm ${dgmC}`);
+      const aPass = assign(ce, cn, wf.properties, null, null, 'line');
+      const aPlain = assign(ce, cn, { highway: wf.properties.highway }, null, null, 'line');
+      if (aPass.onBridge || Math.abs(aPass.height - dgmC) > 0.5) fail0.push(`building_passage must sit at ground level inside the building: ${aPass.height} vs dgm ${dgmC}`);
+      if (!(aPlain.height > dgmC + 3)) fail0.push(`same node without the passage rule would render at roof level: ${aPlain.height} vs dgm ${dgmC}`);
+      const cuts = osm3d.passageCutouts(passageWays, ring);
+      if (cuts.length !== 1) fail0.push(`expected 1 passage cutout in building 118432715, got ${cuts.length}`);
+      else {
+        const c = cuts[0];
+        if (Math.abs(c.halfW - 3) > 1e-6) fail0.push(`living_street passage half-width should be 3 m (width 6), got ${c.halfW}`);
+        if (Math.abs(c.dz) < 0.9) fail0.push(`cutout direction must follow the way tangent (mostly along z here): dx=${c.dx} dz=${c.dz}`);
+        const base = dgmC, roof = domC;
+        const geos = osm3d.buildBuildingGeometry(ring, roof, base,
+          cuts.map((cc) => ({ ...cc, top: Math.min(base + osm3d.passageHeightM(cc.props), roof) })));
+        if (geos.length !== 3) fail0.push(`building with a cutout must return top+walls+ceiling geos, got ${geos.length}`);
+        else {
+          const ceilY = geos[2].getAttribute('position').getY(0);
+          if (Math.abs(ceilY - (base + 3.5)) > 1e-3) fail0.push(`passage ceiling must be at base+3.5 m (default height), got ${ceilY} vs ${base + 3.5}`);
+          // the roof still covers the full footprint (the cutout only removes walls below the passage top)
+          const pos = geos[0].getAttribute('position'), idx = geos[0].getIndex();
+          let area = 0;
+          for (let i = 0; i < idx.count; i += 3) {
+            const ax = pos.getX(idx.getX(i)), az = pos.getZ(idx.getX(i));
+            const bx = pos.getX(idx.getX(i + 1)), bz = pos.getZ(idx.getX(i + 1));
+            const cx2 = pos.getX(idx.getX(i + 2)), cz2 = pos.getZ(idx.getX(i + 2));
+            area += Math.abs((bx - ax) * (cz2 - az) - (cx2 - ax) * (bz - az)) / 2;
+          }
+          let polyArea = 0;
+          for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) polyArea += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+          polyArea = Math.abs(polyArea) / 2;
+          if (Math.abs(area - polyArea) / polyArea > 0.02) fail0.push(`roof area ${area.toFixed(1)} != footprint ${polyArea.toFixed(1)} (cutout must not remove the roof)`);
+          const wp = geos[1].getAttribute('position');
+          let wMin = Infinity, wMax = -Infinity, atTop = 0;
+          for (let i = 0; i < wp.count; i++) {
+            const y = wp.getY(i);
+            if (y < wMin) wMin = y;
+            if (y > wMax) wMax = y;
+            if (Math.abs(y - (base + 3.5)) < 1e-3) atTop++;
+          }
+          if (Math.abs(wMin - base) > 1e-3 || Math.abs(wMax - roof) > 1e-3) fail0.push(`walls must span base..roof overall (${wMin}..${wMax} vs ${base}..${roof})`);
+          if (atTop < 4) fail0.push(`no wall vertices at the passage top (${base + 3.5}) - cut edges not detected`);
+        }
+        // ground layer: corridor cell cleared in the building mask and domf overwritten to the DGM
+        const ccol = Math.floor((c.cx + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5);
+        const crow = Math.floor((osm3d.ORIGIN[1] - c.cz - domH.origin_y) / domH.cellsize - 0.5);
+        const ci = crow * domH.ncols + ccol;
+        if (bmask[ci] !== 0) fail0.push('ground mask not cleared inside the passage corridor');
+        if (Math.abs(domfGroundVals[ci] - dgmS(c.cx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - c.cz)) > 0.5) fail0.push('domf ground grid not overwritten to the DGM inside the passage corridor');
+        const gy = groundYAt(c.cx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - c.cz);
+        const gd = dgmS(c.cx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - c.cz);
+        if (!(gy > gd - 2.0 && gy < gd + 0.5)) fail0.push(`ground layer inside the passage must be at ground level, got ${gy} vs dgm ${gd}`);
+      }
+    }
+    // the rendered passage line sits at ground level, not on the roof
+    const wbox = boxes.find(b => b.id === 264721657);
+    if (!wbox) fail0.push('way/264721657 not rendered as a line');
+    else {
+      const wpts = osm3d.projectRing(wf.geometry.coordinates);
+      let dmin = Infinity;
+      for (const [x, z] of wpts) dmin = Math.min(dmin, dgmS(x + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - z));
+      if (!(wbox.maxY < dmin + 2.0)) fail0.push(`passage line must render at ground level: maxY ${wbox.maxY} vs dgm ${dmin}`);
+    }
+  }
+  if (!(nCutBuildings > 50)) fail0.push(`too few buildings with passage cutouts: ${nCutBuildings}`);
 }
 if (!(cnnMin > 20 && cnnMax < 120)) fail0.push(`CNN elevation range implausible: ${cnnMin}..${cnnMax}`);
 const lamp = objs.features.find(f => {
@@ -338,10 +438,22 @@ if (errors.length) fail.push(`build errors: ${errors.join('; ')}`);
 const expectedAreas = renderFeatures.filter(f => osm3d.renderable(f.properties)
   && ('area:highway' in f.properties || f.properties['man_made'] === 'bridge'
   || ('railway' in f.properties && f.geometry.type === 'Polygon'))).length;
-// tunnels / private ways exist in the data but must not be rendered
-const nTunnel = renderFeatures.filter(f => f.properties.tunnel && f.properties.tunnel !== 'no').length;
+// tunnels (except building_passage) / private ways exist in the data but must not be rendered
+const nTunnel = renderFeatures.filter(f => f.properties.tunnel && f.properties.tunnel !== 'no' && f.properties.tunnel !== 'building_passage').length;
+const nPassage = renderFeatures.filter(f => f.properties.tunnel === 'building_passage').length;
 const nPrivate = renderFeatures.filter(f => f.properties.access === 'private').length;
-if (renderFeatures.some(f => osm3d.renderable(f.properties) && (f.properties.tunnel && f.properties.tunnel !== 'no' || f.properties.access === 'private'))) fail.push('renderable() must reject tunnels/private');
+if (renderFeatures.some(f => osm3d.renderable(f.properties) && ((f.properties.tunnel && f.properties.tunnel !== 'no' && f.properties.tunnel !== 'building_passage') || f.properties.access === 'private'))) fail.push('renderable() must reject tunnels (except building_passage)/private');
+if (!nPassage) fail.push('no building_passage ways in the extract');
+if (!renderFeatures.some(f => f.properties.tunnel === 'building_passage' && osm3d.renderable(f.properties))) fail.push('building_passage ways must render');
+if (!osm3d.renderable({ tunnel: 'building_passage', highway: 'service' })) fail.push('service building_passage must render (passages bypass the service/footway skips)');
+if (osm3d.renderable({ tunnel: 'yes' })) fail.push('tunnel=yes must not render');
+if (osm3d.renderable({ tunnel: 'building_passage', access: 'private' })) fail.push('private building_passage must not render');
+// passage cutout dimensions: way tags in meters when present, else defaults
+if (osm3d.passageHeightM({}) !== 3.5) fail.push(`default passage height must be 3.5 m, got ${osm3d.passageHeightM({})}`);
+if (osm3d.passageHeightM({ height: '4.2' }) !== 4.2) fail.push('height tag must win for the passage height');
+if (osm3d.passageHeightM({ maxheight: '3.3' }) !== 3.8) fail.push('numeric maxheight should give passage height max(3.5, maxheight+0.5)');
+if (osm3d.passageWidthM({ highway: 'service' }) !== 4) fail.push('default passage width = the road class width (service 4 m)');
+if (osm3d.passageWidthM({ highway: 'living_street', width: '7.5' }) !== 7.5) fail.push('width tag must win for the passage width');
 if (!osm3d.renderable({ highway: 'residential' })) fail.push('renderable() must accept normal roads');
 // only rail/light_rail/tram render as tracks; no service roads; footway only with footway tag
 for (const r of ['rail', 'light_rail', 'tram']) if (!osm3d.renderable({ railway: r })) fail.push(`railway=${r} must render`);
@@ -474,7 +586,7 @@ else {
   if (!(vNoHb > 20)) fail.push('sanity: car reached speed');
 }
 
-console.log(JSON.stringify({ areas: nArea, lines: nLine, railLines: nRail, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length, tunnelsSkipped: nTunnel, privateSkipped: nPrivate,
+console.log(JSON.stringify({ areas: nArea, lines: nLine, railLines: nRail, bridgeFeatures: nBridge, deduped: dropped, errors: errors.length, tunnelsSkipped: nTunnel, passages: nPassage, passageCutBuildings: nCutBuildings, privateSkipped: nPrivate,
   bridge, motorwayAreas: motorwayAreas.length, maxAreaSpan: Math.max(...areaSpans) }, null, 1));
 if (fail.length) {
   console.error('SMOKE FAIL:', fail.join(' | '));

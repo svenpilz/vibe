@@ -47,16 +47,22 @@ export function projectRing(ringWgs84) {
   });
 }
 
-// only potentially visible features are rendered: no tunnels, no private ways,
-// only railway rail/light_rail/tram (not platform_edge/disused/...), no
-// highway=service, and highway=footway only with a footway=* tag
+// only potentially visible features are rendered: no tunnels except
+// building_passage (a way through a building at ground level - rendered on the
+// ground, the crossed buildings get a cutout), no private ways, only railway
+// rail/light_rail/tram (not platform_edge/disused/...), no highway=service,
+// and highway=footway only with a footway=* tag (building_passages excepted)
 const RAILWAY_RENDER = new Set(['rail', 'light_rail', 'tram']);
+export function isBuildingPassage(props) {
+  return props.tunnel === 'building_passage';
+}
 export function renderable(props) {
-  if (props.tunnel && props.tunnel !== 'no') return false;
+  const passage = isBuildingPassage(props);
+  if (props.tunnel && props.tunnel !== 'no' && !passage) return false;
   if (props.access === 'private') return false;
   if (props.railway && !RAILWAY_RENDER.has(props.railway)) return false;
-  if (props.highway === 'service') return false;
-  if (props.highway === 'footway' && !props.footway) return false;
+  if (!passage && props.highway === 'service') return false;
+  if (!passage && props.highway === 'footway' && !props.footway) return false;
   return true;
 }
 
@@ -467,15 +473,17 @@ export function makeHeightAssigner(dgmSampler, domSampler, domfSampler, bridgePo
     // inside the bridge footprint (not the bridge/layer=1 itself) stays on the
     // canyon-filled ground - the DOM there is the deck
     if (kind === 'area' && on && !bridgeTag && !l1 && inBridgeMask(x, z, bridgePolys)) on = false;
-    const key = `${e},${n},${on ? 1 : 0}`;
+    const key = `${e},${n},${on ? 1 : 0},${isBuildingPassage(props) ? 1 : 0}`;
     if (cache.has(key)) return cache.get(key);
     let result;
     if (!on) {
       // default elevation: the filtered DOM (objects masked back to DGM); under
-      // the bridge footprint and for negative layers the DGM stays authoritative
+      // the bridge footprint and for negative layers the DGM stays authoritative.
+      // building_passage ways run through a building at ground level: the
+      // filtered DOM on the footprint is the roof, so they always take the DGM
       let h = dgm;
       if (inBridgeMask(x, z, bridgePolys) && dgmUbSampler) h = dgmUbSampler(se, sn);
-      else if (domfSampler) {
+      else if (domfSampler && !isBuildingPassage(props)) {
         let neg = false;
         try { neg = props.layer !== undefined && props.layer !== null && parseFloat(props.layer) < 0; } catch (err) { neg = false; }
         if (!neg && !inBridgeMask(x, z, bridgePolys)) h = Math.max(domfSampler(se, sn), dgm);
@@ -512,6 +520,24 @@ export function lineWidth(props) {
   return LINE_WIDTH[props.highway] ?? 3;
 }
 
+// building_passage cutout dimensions: the way's own tags in meters when
+// present, else reasonable defaults - height 3.5 m (a numeric maxheight tag is
+// a vehicle clearance, so the passage gets that plus a margin), width = the
+// per-class road width the way is rendered with
+export const PASSAGE_DEFAULT_HEIGHT_M = 3.5;
+export function passageHeightM(props) {
+  const h = parseFloat(props.height);
+  if (Number.isFinite(h) && h > 0) return h;
+  const mh = parseFloat(props.maxheight);
+  if (Number.isFinite(mh) && mh > 0) return Math.max(PASSAGE_DEFAULT_HEIGHT_M, mh + 0.5);
+  return PASSAGE_DEFAULT_HEIGHT_M;
+}
+export function passageWidthM(props) {
+  const w = parseFloat(props.width);
+  if (Number.isFinite(w) && w > 0) return w;
+  return lineWidth(props);
+}
+
 export const AREA_OFFSET = 0.3;
 export const LINE_OFFSET = 0.5;
 export const POLY_SAMPLE_MARGIN = 2.0;
@@ -537,6 +563,77 @@ export function insetSamplePoint(x, z, poly, margin = POLY_SAMPLE_MARGIN) {
     m /= 2;
   }
   return [x, z];
+}
+
+function orient(ax, az, bx, bz, cx, cz) {
+  const v = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+  return v > 1e-12 ? 1 : (v < -1e-12 ? -1 : 0);
+}
+
+function segIntersectsSeg(a, b, c, d) {
+  const o1 = orient(a[0], a[1], b[0], b[1], c[0], c[1]);
+  const o2 = orient(a[0], a[1], b[0], b[1], d[0], d[1]);
+  const o3 = orient(c[0], c[1], d[0], d[1], a[0], a[1]);
+  const o4 = orient(c[0], c[1], d[0], d[1], b[0], b[1]);
+  return o1 !== o2 && o3 !== o4;
+}
+
+export function segIntersectsPoly(a, b, poly) {
+  if (pointInPoly(a[0], a[1], poly) || pointInPoly(b[0], b[1], poly)) return true;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    if (segIntersectsSeg(a, b, poly[j], poly[i])) return true;
+  }
+  return false;
+}
+
+// cutouts for one building ring (local coords) from tunnel=building_passage
+// ways: passageWays = [{props, pts: [[x,z] local]}]. The cutout direction is
+// the tangent of the way segment crossing the building (the one closest to the
+// ring centroid); it spans the whole building along that tangent
+export function passageCutouts(passageWays, ringLocal) {
+  const cuts = [];
+  const [ccx, ccz] = polygonCentroid(ringLocal);
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const [x, z] of ringLocal) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  const halfLen = Math.hypot(maxX - minX, maxZ - minZ) / 2 + 5;
+  for (const w of passageWays) {
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i + 1 < w.pts.length; i++) {
+      if (!segIntersectsPoly(w.pts[i], w.pts[i + 1], ringLocal)) continue;
+      const mx = (w.pts[i][0] + w.pts[i + 1][0]) / 2;
+      const mz = (w.pts[i][1] + w.pts[i + 1][1]) / 2;
+      const d = (mx - ccx) * (mx - ccx) + (mz - ccz) * (mz - ccz);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best < 0) continue;
+    const [ax, az] = w.pts[best];
+    const [bx, bz] = w.pts[best + 1];
+    let dx = bx - ax, dz = bz - az;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-9) continue;
+    dx /= len; dz /= len;
+    cuts.push({
+      cx: (ax + bx) / 2, cz: (az + bz) / 2, dx, dz,
+      halfW: passageWidthM(w.props) / 2, halfLen, props: w.props,
+    });
+  }
+  return cuts;
+}
+
+// the cutout corridor as a rectangle polygon (local coords), e.g. to keep the
+// ground layer inside the passage
+export function cutoutRect(c) {
+  const nx = -c.dz, nz = c.dx;
+  const hl = c.halfLen, hw = c.halfW;
+  return [
+    [c.cx + c.dx * hl + nx * hw, c.cz + c.dz * hl + nz * hw],
+    [c.cx + c.dx * hl - nx * hw, c.cz + c.dz * hl - nz * hw],
+    [c.cx - c.dx * hl - nx * hw, c.cz - c.dz * hl - nz * hw],
+    [c.cx - c.dx * hl + nx * hw, c.cz - c.dz * hl + nz * hw],
+  ];
 }
 
 export function buildPolygonGeometry(feature, assign, opts) {
@@ -655,13 +752,15 @@ export function buildLineGeometry(feature, assign, opts) {
 
 export const GROUND_OFFSET = 0.15; // ground layer sits this far below every feature -> no z-fighting
 
-export function rasterizePolysMask(h, polysLocal) {
-  // Uint8 grid, 1 where a cell center lies inside any polygon (building footprints)
+export function rasterizePolysMask(h, polysLocal, clearPolys = []) {
+  // Uint8 grid, 1 where a cell center lies inside any polygon (building
+  // footprints); cells inside clearPolys (building-passage corridors) are
+  // cleared again so the ground layer stays inside the passage
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
   const mask = new Uint8Array(nc * nr);
   const ox = h.origin_x - ORIGIN[0];
   const oz = ORIGIN[1] - h.origin_y;
-  for (const poly of polysLocal) {
+  const fill = (poly, v) => {
     let minx = Infinity, maxx = -Infinity, minz = Infinity, maxz = -Infinity;
     for (const [x, z] of poly) {
       if (x < minx) minx = x; if (x > maxx) maxx = x;
@@ -674,10 +773,12 @@ export function rasterizePolysMask(h, polysLocal) {
     for (let row = row0; row <= row1; row++) {
       const z = oz - (row + 0.5) * cs;
       for (let col = col0; col <= col1; col++) {
-        if (pointInPoly(ox + (col + 0.5) * cs, z, poly)) mask[row * nc + col] = 1;
+        if (pointInPoly(ox + (col + 0.5) * cs, z, poly)) mask[row * nc + col] = v;
       }
     }
-  }
+  };
+  for (const poly of polysLocal) fill(poly, 1);
+  for (const poly of clearPolys) fill(poly, 0);
   return mask;
 }
 
@@ -718,7 +819,7 @@ export function buildFeatureHeightGrid(h, features, assign, opts, roadGround = n
     const coords = f.geometry.type === 'LineString' ? f.geometry.coordinates
       : (f.geometry.type === 'Polygon' ? f.geometry.coordinates[0]
       : (f.geometry.geometries || []).filter(g => g.type === 'Polygon').flatMap(g => g.coordinates[0]));
-    const r = isLine ? lineWidth(p) / 2 + 1.5 : 2.0;
+    const r = isLine ? (isBuildingPassage(p) ? passageWidthM(p) : lineWidth(p)) / 2 + 1.5 : 2.0;
     // mirror buildPolygonGeometry: same ramp detection + inset sample points
     const isBridge = p['man_made'] === 'bridge';
     const isL1 = String(p.layer) === '1';
@@ -942,41 +1043,124 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null, roadGround
   return geo;
 }
 
-export function buildBuildingGeometry(ringLocal, roofH, baseH) {
-  // extruded OSM building: flat roof at the DOM-derived height, walls down to the ground
+// Sutherland-Hodgman: keep the half-plane dot(q - p, n) <= 0
+function clipHalfplane(poly, px, pz, nx, nz) {
+  const out = [];
+  const n = poly.length;
+  if (!n) return out;
+  let prev = poly[n - 1];
+  let prevD = (prev[0] - px) * nx + (prev[1] - pz) * nz;
+  for (let i = 0; i < n; i++) {
+    const cur = poly[i];
+    const curD = (cur[0] - px) * nx + (cur[1] - pz) * nz;
+    const prevIn = prevD <= 1e-9, curIn = curD <= 1e-9;
+    if (curIn !== prevIn) {
+      const t = prevD / (prevD - curD);
+      out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]);
+    }
+    if (curIn) out.push(cur);
+    prev = cur; prevD = curD;
+  }
+  return out;
+}
+
+// if the edge a-b lies on one of the piece's cut lines, return that cut's top
+function edgeCutTop(cuts, a, b) {
+  for (const c of cuts) {
+    if (Math.abs((a[0] - c.px) * c.nx + (a[1] - c.pz) * c.nz) <= 1e-6
+        && Math.abs((b[0] - c.px) * c.nx + (b[1] - c.pz) * c.nz) <= 1e-6) return c.top;
+  }
+  return null;
+}
+
+export function buildBuildingGeometry(ringLocal, roofH, baseH, cutouts = []) {
+  // extruded OSM building: flat roof at the DOM-derived height, walls down to the
+  // ground. cutouts (tunnel=building_passage): a passage-shaped hole from ground
+  // level (baseH) up to cut.top, running along the way tangent (cut.dx/cut.dz)
+  // with half-width cut.halfW. The footprint is split along each corridor into
+  // side pieces (solid base..roof; on the cut edges the walls stop at the
+  // passage top) plus a lintel piece over the corridor (solid top..roof; its
+  // underside is the passage ceiling)
   let contour = ringLocal;
   if (contour.length > 1 && contour[0][0] === contour[contour.length - 1][0]
       && contour[0][1] === contour[contour.length - 1][1]) contour = contour.slice(0, -1);
-  const pts = contour.map(([x, z]) => new THREE.Vector2(x, z));
-  const tris = THREE.ShapeUtils.triangulateShape(pts, []);
-  const n = contour.length;
-  const topPos = new Float32Array(n * 3);
-  const topCol = new Float32Array(n * 3);
-  contour.forEach(([x, z], i) => {
-    topPos[i * 3] = x; topPos[i * 3 + 1] = roofH + 0.02; topPos[i * 3 + 2] = z;
-    topCol[i * 3] = 0.62; topCol[i * 3 + 1] = 0.60; topCol[i * 3 + 2] = 0.58;
-  });
-  const topGeo = new THREE.BufferGeometry();
-  topGeo.setAttribute('position', new THREE.BufferAttribute(topPos, 3));
-  topGeo.setAttribute('color', new THREE.BufferAttribute(topCol, 3));
-  topGeo.setIndex(tris.flat());
-  topGeo.computeVertexNormals();
-  const wallPos = [];
-  const wallCol = [];
-  const wallIdx = [];
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    const [xi, zi] = contour[i];
-    const [xj, zj] = contour[j];
-    wallPos.push(xi, roofH, zi, xj, roofH, zj, xj, baseH, zj, xi, baseH, zi);
-    for (let k = 0; k < 4; k++) wallCol.push(0.45, 0.43, 0.41);
-    const b = i * 4;
-    wallIdx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  let pieces = [{ poly: contour, bottom: baseH, cuts: [] }];
+  for (const c of cutouts) {
+    const top = Math.min(c.top, roofH);
+    if (top <= baseH + 1e-6) continue;
+    const nx = -c.dz, nz = c.dx;
+    const pA = [c.cx + nx * c.halfW, c.cz + nz * c.halfW]; // corridor line dot(q-c,n) = +halfW
+    const pB = [c.cx - nx * c.halfW, c.cz - nz * c.halfW]; // corridor line dot(q-c,n) = -halfW
+    const cutA = { px: pA[0], pz: pA[1], nx: -nx, nz: -nz, top };
+    const cutB = { px: pB[0], pz: pB[1], nx, nz, top };
+    const next = [];
+    for (const piece of pieces) {
+      const L = clipHalfplane(piece.poly, pA[0], pA[1], -nx, -nz); // keep dot(q-c,n) >= halfW
+      const R = clipHalfplane(piece.poly, pB[0], pB[1], nx, nz);    // keep dot(q-c,n) <= -halfW
+      const M = clipHalfplane(clipHalfplane(piece.poly, pA[0], pA[1], nx, nz), pB[0], pB[1], -nx, -nz); // the corridor strip
+      if (L.length >= 3) next.push({ poly: L, bottom: piece.bottom, cuts: [...piece.cuts, cutA] });
+      if (R.length >= 3) next.push({ poly: R, bottom: piece.bottom, cuts: [...piece.cuts, cutB] });
+      if (M.length >= 3 && top < roofH - 1e-6) {
+        next.push({ poly: M, bottom: Math.max(piece.bottom, top), cuts: [...piece.cuts, cutA, cutB] });
+      }
+      // top >= roofH: the passage is open to the roof, no lintel piece
+    }
+    pieces = next;
   }
+  const topPos = [], topCol = [], topIdx = [];
+  const ceilPos = [], ceilCol = [], ceilIdx = [];
+  const wallPos = [], wallCol = [], wallIdx = [];
+  let tBase = 0, cBase = 0, wBase = 0;
+  for (const piece of pieces) {
+    const pts = piece.poly.map(([x, z]) => new THREE.Vector2(x, z));
+    const tris = THREE.ShapeUtils.triangulateShape(pts, []);
+    const hasCeil = piece.bottom > baseH + 1e-6;
+    for (const [x, z] of piece.poly) {
+      topPos.push(x, roofH + 0.02, z);
+      topCol.push(0.62, 0.60, 0.58);
+      if (hasCeil) {
+        ceilPos.push(x, piece.bottom, z);
+        ceilCol.push(0.45, 0.43, 0.41);
+      }
+    }
+    for (const t of tris) {
+      topIdx.push(tBase + t[0], tBase + t[1], tBase + t[2]);
+      if (hasCeil) ceilIdx.push(cBase + t[0], cBase + t[1], cBase + t[2]);
+    }
+    tBase += piece.poly.length;
+    if (hasCeil) cBase += piece.poly.length;
+    const n = piece.poly.length;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const a = piece.poly[i], b = piece.poly[j];
+      const ct = edgeCutTop(piece.cuts, a, b);
+      let wTop = roofH;
+      if (ct !== null && piece.bottom < ct) wTop = ct;
+      const wBot = piece.bottom;
+      wallPos.push(a[0], wTop, a[1], b[0], wTop, b[1], b[0], wBot, b[1], a[0], wBot, a[1]);
+      for (let k = 0; k < 4; k++) wallCol.push(0.45, 0.43, 0.41);
+      wallIdx.push(wBase, wBase + 1, wBase + 2, wBase, wBase + 2, wBase + 3);
+      wBase += 4;
+    }
+  }
+  const topGeo = new THREE.BufferGeometry();
+  topGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(topPos), 3));
+  topGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(topCol), 3));
+  topGeo.setIndex(topIdx);
+  topGeo.computeVertexNormals();
   const wallGeo = new THREE.BufferGeometry();
   wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
   wallGeo.setAttribute('color', new THREE.Float32BufferAttribute(wallCol, 3));
   wallGeo.setIndex(wallIdx);
   wallGeo.computeVertexNormals();
-  return [topGeo, wallGeo];
+  const out = [topGeo, wallGeo];
+  if (ceilIdx.length) {
+    const ceilGeo = new THREE.BufferGeometry();
+    ceilGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ceilPos), 3));
+    ceilGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(ceilCol), 3));
+    ceilGeo.setIndex(ceilIdx);
+    ceilGeo.computeVertexNormals();
+    out.push(ceilGeo);
+  }
+  return out;
 }

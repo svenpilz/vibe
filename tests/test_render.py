@@ -421,12 +421,35 @@ class TestSampler(unittest.TestCase):
                       main_js, 'viewer must pass the road-area ground mask to buildGroundMesh')
         self.assertIn('const bldRings = bldFeats.map(([, ring]) => ring);', main_js,
                       'ground cutout must cover ALL building footprints incl. has_parts parents (way/118555610)')
-        self.assertIn('rasterizePolysMask(dom.header, bldRings)', main_js)
+        self.assertIn('rasterizePolysMask(dom.header, bldRings, clearPolys)', main_js,
+                      'ground cutout covers all building footprints but keeps the building-passage corridors')
         self.assertIn('roadGround[i] = 1', osm3d_js,
                       'buildFeatureHeightGrid must mark road-area cells not on/below bridges')
         self.assertIn('gMin[i] < fvals[i] + GROUND_OFFSET', osm3d_js,
                       'buildGroundMesh must not let the ground sink below domf on road-area cells')
         for wid in ('344256561', '133988508', '118555610'):
+            self.assertIn(wid, smoke_js, f'smoke viewer must regression-check way/{wid}')
+
+    def test_building_passage_wiring(self):
+        # tunnel=building_passage ways (e.g. way/264721657) render at ground level
+        # and cut a passage from ground level through every building they cross
+        with open(os.path.join(REPO, 'src', 'main.js'), encoding='utf-8') as f:
+            main_js = f.read()
+        with open(os.path.join(REPO, 'src', 'osm3d.js'), encoding='utf-8') as f:
+            osm3d_js = f.read()
+        with open(os.path.join(REPO, 'tools', 'smoke_viewer.mjs'), encoding='utf-8') as f:
+            smoke_js = f.read()
+        self.assertIn("tunnel === 'building_passage'", main_js, 'viewer must collect building_passage ways')
+        self.assertIn('passageCutouts(passageWays, ring)', main_js)
+        self.assertIn('buildBuildingGeometry(ring, roof, base, cuts)', main_js,
+                      'prisms must receive the passage cutouts')
+        self.assertIn('export function passageCutouts', osm3d_js)
+        self.assertIn('export function buildBuildingGeometry(ringLocal, roofH, baseH, cutouts = [])', osm3d_js)
+        self.assertIn("props.tunnel !== 'no' && !passage", osm3d_js,
+                      'renderable() must skip tunnels except building_passage')
+        self.assertIn('!isBuildingPassage(props)', osm3d_js,
+                      'passage ways must take the DGM, not the filtered DOM (the roof)')
+        for wid in ('264721657', '118432715'):
             self.assertIn(wid, smoke_js, f'smoke viewer must regression-check way/{wid}')
 
     def test_dedupe_coincident_area_polygons(self):

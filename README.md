@@ -90,7 +90,7 @@ hover readout lets you compare DGM/DOM per point.
 | `osm_friedenauer_bruecke.geojson` | OSM extract, EPSG:4326, 10 093 features: 1589 `area:highway` polygons, 33 `man_made=bridge` polygons (incl. way 396510718 “Friedenauer Brücke” and the S-Bahn/road bridges around S Schöneberg), 7996 `highway=*` lines — including the motorway (A100) passing **under** the bridge in the rail cutting and the `motorway_link` ramps connecting ground level to the bridge deck — plus 453 `railway=*` features — only `rail`/`light_rail`/`tram` are rendered (dark ballast ribbons, 2–3 m wide; `platform_edge`/`disused`/… are skipped) |
 | `osm_friedenauer_bruecke.meta.json` | Extract metadata; bridge center in WGS84 and UTM33 (387056.77 E / 5814300.79 N) |
 | `osm_objects_friedenauer_bruecke.geojson` | 8186 OSM point/line objects that appear in the DOM: 2397 `highway=street_lamp`, 5784 `natural=tree`, 5 `natural=tree_row` — used to **mask DOM cells** (see below) |
-| `osm_buildings_friedenauer_bruecke.geojson` | 4742 OSM building polygons from the raw bbox XML (`tools/extract_buildings.py`): plain `building` ways **plus 478 `building:part` ways** spatially linked to their parent building (136 parents marked `has_parts`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights; buildings with parts render as one prism per part |
+| `osm_buildings_friedenauer_bruecke.geojson` | 4742 OSM building polygons from the raw bbox XML (`tools/extract_buildings.py`): plain `building` ways **plus 478 `building:part` ways** spatially linked to their parent building (136 parents marked `has_parts`) — ground-layer cutouts + extruded buildings with DOM-derived roof heights (incl. `tunnel=building_passage` cutouts); buildings with parts render as one prism per part |
 | `dgm_friedenauer_bruecke.json` + `.bin` | DGM1 grid, 600×600 cells @ 1 m, EPSG:25833, window origin (386757, 5814001), float32 LE row-major (row 0 = south), heights in m (DHHN2016) |
 | `dom_friedenauer_bruecke.json` + `.bin` | DOM1 grid, same window/format |
 | `dgm_canyon_friedenauer_bruecke.json` + `.bin` | DGM1 with the bridge-occluded hole masked and interpolated along the covered-features (motorway) tangent (`tools/harmonize_ground.py`; the raw DGM has dune artifacts under bridges) — used for the ground layer and under-bridge features |
@@ -354,7 +354,13 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    of the ground mesh (cell centers inside a footprint are dropped) and rendered
    as **extruded prisms**: roof at the median DOM over the footprint (inset 2 m,
    object mask applied) — i.e. building heights come **from the elevation data,
-   not from levels** — walls down to the local DGM. Buildings that have
+   not from levels** — walls down to the local DGM. Buildings crossed by a
+   `tunnel=building_passage` way get an additional **passage cutout**: the
+   footprint is split along the way tangent, the walls on the cut edges stop at
+   the passage height, and a lintel over the corridor carries the roof (its
+   underside is the passage ceiling) — so the way visibly passes through the
+   building at ground level (e.g. way/264721657 "Ceciliengärten" through
+   building 118432715). Buildings that have
    `building:part` ways render as **one prism per part** (each with its own DOM
    roof height); the cutout covers **all** building footprints — including
    `has_parts` parents, whose parts need not tile the whole parent (e.g.
@@ -417,10 +423,20 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    region-wide regression target grid `data/dom_train_target_osm_region.bin`
    (DGM + spike-cleaned DOM on protected surfaces).
    **Only potentially visible features are rendered** (`renderable()` in
-   `src/osm3d.js`): skip `tunnel=*` except `no`, skip `access=private` (225 tunnel
-   features in the current extract), skip `railway` values other than
+   `src/osm3d.js`): skip `tunnel=*` except `no` and `building_passage`, skip
+   `access=private` (225 tunnel features in the current extract, 157 of them
+   `building_passage`), skip `railway` values other than
    `rail`/`light_rail`/`tram`, skip `highway=service`, and skip `highway=footway`
-   without a `footway=*` tag; feature meshes are additionally **frustum-culled**
+   without a `footway=*` tag (`building_passage` ways bypass the service/footway
+   skips). `tunnel=building_passage` ways pass **through a building at ground
+   level**: they render on the DGM (the filtered DOM on the footprint is the
+   roof, so they always take the ground), and every building they cross gets a
+   **passage cutout** starting at ground level, running along the way tangent,
+   up to the passage height (`height` tag, else a numeric `maxheight` + 0.5 m,
+   else 3.5 m) with the way's width (`width` tag, else its road-class width) —
+   see `passageCutouts`/`buildBuildingGeometry` in `src/osm3d.js`; the ground
+   layer keeps the corridor at ground level so the passage floor is solid.
+   Feature meshes are additionally **frustum-culled**
    on camera moves (bounding-sphere test, throttled). The top dialog is a
    collapsible `<details>` panel, **collapsed by default**. OSM surfaces use an
    **unlit** material (`MeshBasicMaterial`, so bridge walls don't shade into a
