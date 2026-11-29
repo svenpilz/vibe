@@ -36,9 +36,10 @@ CNN; the model itself regulates the data.
   `python3 tools/parametric_model.py [region|window]`.
 - **Viewer**: [parametric.html](parametric.html) renders the fitted scene —
   terrain from the DGM, building prisms, street/railway ribbons with their fitted
-  profiles, area/junction slabs, bridge decks with piers — deployed at
-  **https://svenpilz.github.io/vibe/vibe-heightfield-parametric/parametric.html**
-  (link in the main viewer's panel). Tests: `tests/test_parametric.py` checks the
+  profiles, area/junction slabs, bridge decks with piers. The branch root
+  (**https://svenpilz.github.io/vibe/vibe-heightfield-parametric/**) redirects to
+  it; the direct heightfield viewer stays available at
+  `…/vibe-heightfield-parametric/heightfield.html`. Tests: `tests/test_parametric.py` checks the
   fit against the real data (deck ≈ 7.8 m above the DGM, ramps connect ground to
   deck, the A100 under the bridge stays on the ground, DOM-derived roofs,
   flat-plateau viaducts, ground-level junctions).
@@ -66,7 +67,8 @@ unchanged.)
 On push to `heightfield-parametric` the same workflow additionally builds that
 branch into `dist/vibe-heightfield-parametric`, so this branch is published at
 **https://svenpilz.github.io/vibe/vibe-heightfield-parametric/**
-(parametric viewer: `…/vibe-heightfield-parametric/parametric.html`).
+(root redirects to the parametric viewer `parametric.html`; the direct heightfield
+viewer of this branch is `heightfield.html`).
 
 ## Top-down visibility check (DOM from above)
 

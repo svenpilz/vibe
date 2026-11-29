@@ -155,6 +155,32 @@ class TestParametricModelFit(unittest.TestCase):
         self.assertGreaterEqual(checked, 5)
 
 
+class TestParametricPages(unittest.TestCase):
+    """Branch page layout: index.html redirects to the parametric viewer, the
+    direct heightfield viewer is heightfield.html, cross-links resolve."""
+
+    def test_pages(self):
+        with open(os.path.join(REPO, 'index.html'), encoding='utf-8') as f:
+            idx = f.read()
+        self.assertIn('url=./parametric.html', idx)
+        with open(os.path.join(REPO, 'parametric.html'), encoding='utf-8') as f:
+            par = f.read()
+        self.assertIn('src/parametric.js', par)
+        self.assertIn('href="./heightfield.html"', par)
+        self.assertIn('data/parametric_scene.json', open(
+            os.path.join(REPO, 'src', 'parametric.js'), encoding='utf-8').read())
+        with open(os.path.join(REPO, 'heightfield.html'), encoding='utf-8') as f:
+            hf_html = f.read()
+        self.assertIn('href="./parametric.html"', hf_html)
+        self.assertIn('src/main.js', hf_html)
+        # every id used by parametric.js must exist in parametric.html
+        import re
+        ids = set(re.findall(r'id="([^"]+)"', par))
+        with open(os.path.join(REPO, 'src', 'parametric.js'), encoding='utf-8') as f:
+            for el_id in re.findall(r"getElementById\\('([^']+)'\\)", f.read()):
+                self.assertIn(el_id, ids, f'parametric.html is missing id="{el_id}"')
+
+
 class TestParametricSceneFile(unittest.TestCase):
     """The shipped region scene (data/parametric_scene.json) must be well-formed
     and carry the fitted metrics."""

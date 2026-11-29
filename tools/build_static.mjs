@@ -11,6 +11,7 @@ if (emptyOutDir) await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
 
 await cp('index.html', `${outDir}/index.html`);
+await cp('heightfield.html', `${outDir}/heightfield.html`);
 await cp('parametric.html', `${outDir}/parametric.html`);
 await cp('src', `${outDir}/src`, { recursive: true });
 await cp('vendor', `${outDir}/vendor`, { recursive: true });
@@ -22,4 +23,4 @@ for (const f of await readdir('data')) {
 for (const f of await readdir('data/raw')) {
   if (f.endsWith('_height_lut.json')) await cp(`data/raw/${f}`, `${outDir}/data/raw/${f}`);
 }
-console.log(`built static site -> ${outDir} (index.html, parametric.html, src, vendor, data grids/geojson + height LUTs)`);
+console.log(`built static site -> ${outDir} (index.html redirect, heightfield.html, parametric.html, src, vendor, data grids/geojson + height LUTs)`);

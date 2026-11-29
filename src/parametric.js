@@ -21,10 +21,10 @@ document.getElementById('app').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xdfe4ea);
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth, window.innerHeight, 0.1, 9000);
-camera.position.set(-260, 220, -320);
+camera.position.set(-150, 95, -215);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 50, 0);
+controls.target.set(0, 48, 0);
 controls.enableDamping = true;
 controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
 controls.screenSpacePanning = false;
