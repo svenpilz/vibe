@@ -13,12 +13,12 @@
   ],
   "source_feed": "https://gdi.berlin.de/data/dgm1/atom/0.atom",
   "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2.0), (c) Geoportal Berlin",
-  "method": "mask bridge area (polygon + BRIDGE_BUFFER) + interpolate orthogonal to the bridge average tangent: tangent from the main connections (road/rail lines touching the polygon in 2D with the same layer tag as the bridge, start/end extreme points; PCA fallback); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (banks from +/-2 bins); bank values default to the ground (minimum) within an EPS=6 m advance window beyond the hole edge along the integration axis (skips edge-aligned artifact cells without overshooting sloped rims) unless the edge touches a ramp area, where the value on the bridge boundary is used so the ramp stays connected; then 60x in-hole 3x3 diffusion with the rim fixed",
+  "method": "mask bridge area (polygon + BRIDGE_BUFFER; the bridge ONLY defines the mask) + interpolate orthogonal to the representative tangent of all rails/highways covered by the bridge polygon (length-weighted mean of per-line covered directions; fallback: extreme covered points on the PCA axis, then PCA); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (banks from +/-2 bins); bank values default to the ground (minimum) within an EPS=6 m advance window beyond the hole edge along the integration axis (skips edge-aligned artifact cells without overshooting sloped rims) unless the edge touches a ramp area, where the value on the bridge boundary is used so the ramp stays connected; then 60x in-hole 3x3 diffusion with the rim fixed",
   "hole_cells": 3636,
-  "max_adjacent_jump_inside_hole_m": 1.9684,
-  "p99_adjacent_jump_inside_hole_m": 0.6062,
-  "max_boundary_jump_m": 4.6018,
-  "hole_fill_vs_raw_dgm_min_m": -2.056,
-  "hole_fill_vs_raw_dgm_max_m": 4.991,
-  "hole_fill_vs_raw_dgm_mean_abs_m": 0.473
+  "max_adjacent_jump_inside_hole_m": 1.9675,
+  "p99_adjacent_jump_inside_hole_m": 0.6367,
+  "max_boundary_jump_m": 4.5858,
+  "hole_fill_vs_raw_dgm_min_m": -3.111,
+  "hole_fill_vs_raw_dgm_max_m": 4.908,
+  "hole_fill_vs_raw_dgm_mean_abs_m": 0.613
 }

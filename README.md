@@ -320,13 +320,13 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_tophat_mask.
    is masked** in the elevation field (polygon + 2 m buffer, the same mask the
    viewer uses for under-bridge features and for the ground-layer overwrite;
    the raw DGM there carries dune artifacts) and the hole is **interpolated
-   orthogonal to the bridge's average
-   tangent**. The tangent comes from the bridge's main connections (start/end):
-   the road/rail lines that touch the bridge polygon in 2D (a vertex inside the
-   polygon or within 2 m of its edges) **and carry the same `layer` tag as the
-   bridge** — their extreme points define the start→end direction
-   (`bridge_tangent`; PCA of the polygon is only the fallback since it can be
-   diagonal for L-shaped/rectangular polygons); per 1 m bin across the bridge, occluded cells are linearly
+   orthogonal to the representative tangent of the cut**. The bridge polygon
+   **only defines the mask**; the orientation comes from **all rails/highways
+   covered by the bridge polygon** (line points inside the polygon, any layer) —
+   the features in the cut define the cut direction, not the bridge
+   (`bridge_tangent`: length-weighted mean of the per-line covered directions,
+   fallback: extreme covered points on the polygon's PCA axis, then the PCA axis,
+   which can be diagonal for L-shaped/rectangular polygons); per 1 m bin across the bridge, occluded cells are linearly
    interpolated along the orthogonal axis between the valid non-occluded cells
    (`np.interp` uses only the nearest bank cells per side, so distant low ground
    like the Teltow canal ~1.3 km away cannot cut a trench). Boundary values:

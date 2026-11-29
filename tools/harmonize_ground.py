@@ -5,12 +5,13 @@ deck). Neither a Laplace (harmonic) fill nor the bridge polygon's own axis is
 ideal: harmonic fills create dunes, and the bridge direction is only an
 approximation of the cut it spans. Instead, for each bridge polygon this is a 2D problem: MASK the bridge area
 in the elevation field (the raw DGM there carries dune artifacts) and
-interpolate the hole ORTHOGONAL to the bridge's average tangent. The tangent is
-taken from the bridge's main connections (start/end): road/rail lines that touch
-the bridge polygon in 2D (a vertex inside the polygon or within 2 m of its edges)
-AND carry the same `layer` tag as the bridge; the tangent is the direction between
-their extreme points projected on the polygon. PCA of the polygon is only the
-fallback since it can be diagonal for L-shaped/rectangular polygons). The masked area is the
+interpolate the hole ORTHOGONAL to the representative tangent of the cut. The bridge
+polygon ONLY defines the mask that needs to be filled; the orientation comes from
+ALL rails/highways COVERED by the bridge (line points inside the polygon, any layer)
+- the features in the cut define the cut direction, not the bridge. The tangent is
+the length-weighted mean of the per-line covered directions (fallback: extreme
+covered points on the polygon's PCA axis, then the PCA axis, which can be diagonal
+for L-shaped/rectangular polygons). The masked area is the
 bridge polygon + BRIDGE_BUFFER (2 m, the same mask the viewer uses for under-bridge features).
 Two boundary cases: where the bridge continues into ramps, the bridge outline itself is a
 valid boundary value; for the remaining (non-connected) rim, the bank value is the GROUND
@@ -40,36 +41,48 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(REPO, 'data')
 
 
-def bridge_tangent(poly, osm, pca_axis, bridge_layer=None):
-    """Main bridge tangent from the bridge's main connections (start/end): the
-    road/rail lines that touch the bridge polygon in 2D (a vertex inside the
-    polygon or within 2 m of its edges) AND carry the same `layer` tag as the
-    bridge itself. The tangent is the direction between their extreme points
-    projected on the polygon (the start->end connection direction). Falls back
-    to the PCA axis (which can be diagonal for L-shaped/rectangular polygons)."""
-    pts = np.array(poly)
-    c = pts.mean(axis=0)
-    conn = []
+def bridge_tangent(poly, osm, pca_axis):
+    """Representative tangent of ALL rails/highways COVERED by the bridge polygon
+    (line points inside the polygon, any layer) - the features in the cut define
+    the cut direction, not the bridge polygon itself. Length-weighted mean of the
+    per-line covered directions (180-degree aligned); if the covered lines are not
+    directionally coherent (e.g. crossing lines), falls back to the direction
+    between the extreme covered points projected on the PCA axis, then to the PCA
+    axis (which can be diagonal for L-shaped/rectangular polygons)."""
+    acc = np.zeros(2)
+    total = 0.0
+    pts_all = []
+    ref = None
     for f in osm['features']:
         p = f['properties']
         if f['geometry']['type'] != 'LineString':
             continue
         if not (p.get('highway') or p.get('railway')):
             continue
-        # only lines on the bridge's own layer are its connections; tracks
-        # passing under (different layer) run across the bridge, not along it
-        if str(p.get('layer')) != str(bridge_layer):
-            continue
         coords = [hf.wgs84_to_utm33(lat, lon) for lon, lat in f['geometry']['coordinates']]
         inside = [q for q in coords if hf.point_in_poly(q[0], q[1], poly)]
-        if not inside and not any(hf.dist_to_poly_edges(q[0], q[1], poly) <= 2.0 for q in coords):
+        if len(inside) < 2:
             continue
-        conn.extend(inside or coords)
-    if len(conn) >= 2:
-        P = np.array(conn)
+        pts_all.extend(inside)
+        P = np.array(inside)
+        v = P[-1] - P[0]
+        n = np.linalg.norm(v)
+        if n < 1.0:
+            continue
+        u = v / n
+        if ref is None:
+            ref = u
+        if u @ ref < 0:
+            u = -u
+        acc += n * u
+        total += n
+    if total > 1.0 and np.linalg.norm(acc) > 0.2 * total:
+        return acc / np.linalg.norm(acc)
+    if len(pts_all) >= 2:
+        P = np.array(pts_all)
+        c = P.mean(axis=0)
         proj = (P - c) @ pca_axis
-        p0, p1 = P[int(np.argmin(proj))], P[int(np.argmax(proj))]
-        v = p1 - p0
+        v = P[int(np.argmax(proj))] - P[int(np.argmin(proj))]
         n = np.linalg.norm(v)
         if n > 5.0:
             return v / n
@@ -107,7 +120,7 @@ def _dist_to_edges_grid(ee, nn, poly):
     return dedge
 
 
-def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None, ramp_polys=None):
+def fill_poly(g, h, poly, osm, axis=None, ramp_polys=None):
     """Fill the cells inside one bridge polygon from the surrounding valid DGM.
 
     2D problem: the bridge area is MASKED in the elevation field (the raw DGM
@@ -125,7 +138,7 @@ def fill_poly(g, h, poly, osm, bridge_layer=None, axis=None, ramp_polys=None):
     cov = np.cov((pts - c).T)
     evals, evecs = np.linalg.eigh(cov)
     pca = evecs[:, int(np.argmax(evals))]
-    a = bridge_tangent(poly, osm, pca, bridge_layer)  # main connection start->end (PCA fallback)
+    a = bridge_tangent(poly, osm, pca)  # representative tangent of the covered cut features
     if axis is None:
         axis = np.array([-a[1], a[0]])       # orthogonal to the bridge tangent
     axis = np.asarray(axis, dtype=np.float64)
@@ -264,10 +277,9 @@ def main():
     bridges = []
     for f in osm['features']:
         if f['properties'].get('man_made') == 'bridge':
-            layer = f['properties'].get('layer')
             for ring in hf.geojson_rings(f):
-                bridges.append((hf.project_ring(ring), layer))
-    bridge_polys_all = [p for p, _ in bridges]
+                bridges.append(hf.project_ring(ring))  # the bridge only defines the MASK
+    bridge_polys_all = bridges
     ramp_polys = []
     for f in osm['features']:
         p = f['properties']
@@ -281,14 +293,15 @@ def main():
 
     u = g.copy()
     occ_all = np.zeros((nr, nc), dtype=bool)
-    for poly, blayer in bridges:
+    for poly in bridges:
         # ramps touching THIS bridge polygon
         touching = [rp for rp in ramp_polys
                     if any(hf.point_in_poly(x, y, poly) for x, y in rp)
                     or min(hf.dist_to_poly_edges(x, y, poly) for x, y in rp) <= hf.TOUCH_RADIUS]
-        # interpolation direction = orthogonal to the bridge's AVERAGE tangent
-        # (2D problem: mask the bridge area, interpolate the hole across it)
-        occ, filled = fill_poly(g, h, poly, osm, bridge_layer=blayer, ramp_polys=touching)
+        # interpolation direction = orthogonal to the representative tangent of the
+        # covered cut features (2D problem: the bridge polygon is the mask, the hole
+        # is interpolated across it)
+        occ, filled = fill_poly(g, h, poly, osm, ramp_polys=touching)
         occ_all |= occ
         u[occ] = filled[occ]
 
@@ -309,7 +322,7 @@ def main():
                 bjump = max(bjump, abs(u[r, c] - g[rr, cc]))
     diff = u[hole] - g[hole]
     metrics = {
-        'method': 'mask bridge area (polygon + BRIDGE_BUFFER) + interpolate orthogonal to the bridge average tangent: tangent from the main connections (road/rail lines touching the polygon in 2D with the same layer tag as the bridge, start/end extreme points; PCA fallback); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (banks from +/-2 bins); bank values default to the ground (minimum) within an EPS=6 m advance window beyond the hole edge along the integration axis (skips edge-aligned artifact cells without overshooting sloped rims) unless the edge touches a ramp area, where the value on the bridge boundary is used so the ramp stays connected; then 60x in-hole 3x3 diffusion with the rim fixed',
+        'method': 'mask bridge area (polygon + BRIDGE_BUFFER; the bridge ONLY defines the mask) + interpolate orthogonal to the representative tangent of all rails/highways covered by the bridge polygon (length-weighted mean of per-line covered directions; fallback: extreme covered points on the PCA axis, then PCA); per 1 m cross-bin, occluded cells linearly interpolated along the integration axis between valid non-occluded cells (banks from +/-2 bins); bank values default to the ground (minimum) within an EPS=6 m advance window beyond the hole edge along the integration axis (skips edge-aligned artifact cells without overshooting sloped rims) unless the edge touches a ramp area, where the value on the bridge boundary is used so the ramp stays connected; then 60x in-hole 3x3 diffusion with the rim fixed',
         'hole_cells': int(hole.sum()),
         'max_adjacent_jump_inside_hole_m': round(jumps[-1], 4) if jumps else 0.0,
         'p99_adjacent_jump_inside_hole_m': round(jumps[int(0.99 * (len(jumps) - 1))], 4) if jumps else 0.0,
