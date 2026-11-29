@@ -613,6 +613,44 @@ export function polygonCentroid(poly) {
   return [sx / poly.length, sy / poly.length];
 }
 
+// minimum ground-layer height along the ring boundary (~1 m spacing), from the
+// same height grid the ground mesh is built from (groundHeightGrid; the mesh
+// emits gMin[i] - GROUND_OFFSET at cell i). Used as the building base so the
+// walls always reach down into the ground layer and the ground connects to the
+// buildings: on slopes - and next to roads/rails in cuttings, where the ground
+// is clamped below the feature - the ground at the footprint edge can sit meters
+// below the DGM at the centroid, which left the walls floating above the ground
+export function ringBoundaryMinGridHeight(h, domfVals, groundH, ringLocal, stepM = 1.0) {
+  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
+  let mn = Infinity;
+  const sample = (px, pz) => {
+    const e = px + ORIGIN[0], n = ORIGIN[1] - pz;
+    const col = Math.min(Math.max(Math.floor((e - h.origin_x) / cs - 0.5), 0), nc - 1);
+    const row = Math.min(Math.max(Math.floor((n - h.origin_y) / cs - 0.5), 0), nr - 1);
+    // 5x5 around the sample: the ground vertex the wall meets can sit a cell or
+    // two off the boundary cell (eroded cutout), and its height is the 3x3-min
+    // gMin of that cell - take the min over the whole band to stay below it
+    for (let dr = -2; dr <= 2; dr++) {
+      for (let dc = -2; dc <= 2; dc++) {
+        const rr = row + dr, cc = col + dc;
+        if (rr < 0 || rr >= nr || cc < 0 || cc >= nc) continue;
+        const i = rr * nc + cc;
+        if (domfVals[i] === h.nodata) continue;
+        const v = groundH[i];
+        if (v < mn) mn = v;
+      }
+    }
+  };
+  for (let i = 0; i < ringLocal.length; i++) {
+    const j = (i + 1) % ringLocal.length;
+    const [ax, az] = ringLocal[i], [bx, bz] = ringLocal[j];
+    const len = Math.hypot(bx - ax, bz - az);
+    const steps = Math.max(1, Math.ceil(len / stepM));
+    for (let s = 0; s <= steps; s++) sample(ax + (bx - ax) * s / steps, az + (bz - az) * s / steps);
+  }
+  return mn;
+}
+
 export function insetSamplePoint(x, z, poly, margin = POLY_SAMPLE_MARGIN) {
   const [cx, cz] = polygonCentroid(poly);
   const dx = cx - x, dz = cz - z;
@@ -968,29 +1006,24 @@ function ringOf(f) {
   return projectRing(ringsOf(f)[0]);
 }
 
-export function buildGroundMesh(domfGrid, buildingMask, featH = null, roadGround = null) {
-  // Virtual placeholder ground from the DOM-FILTERED grid (domf), with a 3x3
-  // minimum filter, minus GROUND_OFFSET. domf already is the DGM on plain ground
-  // and keeps the DOM on elevated surfaces (viaducts, ramps, embankments - so
-  // they are visible in the ground layer), while bridge-footprint cells were
-  // overwritten with the canyon-filled (rim-interpolated) DGM by the caller -
-  // under bridges the ground therefore stays at the interpolated ground level,
-  // not the deck. If featH is given, the ground is additionally clamped below
-  // every rendered feature's height (roads/rails in a cutting are never covered
-  // by the ground). The 3x3 min filter + GROUND_OFFSET keep it strictly below
-  // every OSM feature -> no occlusion, no z-fighting. The mesh is coarse (step 2)
-  // over the big region grid but adaptively subdivided to full resolution where
-  // a quad's interior dips below its corners (cuttings).
-  // roadGround (from buildFeatureHeightGrid) marks cells of road areas that are
-  // neither on nor below a bridge: there the ground level must NOT be lower than
-  // the dom-filtered grid (a ground-level road area on a slope must not look
-  // like a ramp), so the per-feature clamp is skipped and the 3x3 min filter may
-  // not pull the cell below domf; the cell is emitted at exactly domf (features
-  // on it render >= domf + 0.3, so still no z-fighting).
+// per-cell ground heights of the ground layer (BEFORE the GROUND_OFFSET):
+// g is the DOM-FILTERED grid (domf) clamped below every rendered feature
+// (featH - 0.3), gMin is g with a 3x3 minimum filter. domf already is the DGM
+// on plain ground and keeps the DOM on elevated surfaces (viaducts, ramps,
+// embankments), while bridge-footprint cells were overwritten with the
+// canyon-filled DGM by the caller - under bridges the ground therefore stays at
+// the interpolated ground level, not the deck.
+// roadGround (from buildFeatureHeightGrid) marks cells of road areas that are
+// neither on nor below a bridge: there the ground level must NOT be lower than
+// the dom-filtered grid (a ground-level road area on a slope must not look
+// like a ramp), so the per-feature clamp is skipped and the 3x3 min filter may
+// not pull the cell below domf + GROUND_OFFSET (features on it render
+// >= domf + 0.3, so still no z-fighting).
+// Exported separately so building bases can follow the exact same surface
+// (see ringBoundaryMinGridHeight).
+export function groundHeightGrid(domfGrid, featH = null, roadGround = null) {
   const h = domfGrid.header;
-  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
-  const ox = h.origin_x - ORIGIN[0];
-  const oz = ORIGIN[1] - h.origin_y;
+  const nc = h.ncols, nr = h.nrows;
   const nodata = h.nodata;
   const fvals = domfGrid.values;
   const g = new Float32Array(nc * nr);
@@ -1019,6 +1052,43 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null, roadGround
       if (roadGround[i] && fvals[i] !== nodata && gMin[i] < fvals[i] + GROUND_OFFSET) gMin[i] = fvals[i] + GROUND_OFFSET;
     }
   }
+  return { g, gMin };
+}
+
+export function buildGroundMesh(domfGrid, buildingMask, featH = null, roadGround = null) {
+  // Virtual placeholder ground from the DOM-FILTERED grid (domf), with a 3x3
+  // minimum filter, minus GROUND_OFFSET, so it sits strictly below every OSM
+  // feature -> no occlusion, no z-fighting. The mesh is coarse (step 2) over
+  // the big region grid but adaptively subdivided to full resolution where a
+  // quad's interior dips below its corners (cuttings) or where it touches a
+  // building footprint (cell-resolution cutout).
+  const h = domfGrid.header;
+  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
+  const ox = h.origin_x - ORIGIN[0];
+  const oz = ORIGIN[1] - h.origin_y;
+  const { g, gMin } = groundHeightGrid(domfGrid, featH, roadGround);
+  // building cutout mask, eroded by one cell: the cutout follows the footprint
+  // eroded by ~1 cell, so the ground reaches under the building walls (the walls
+  // hide the <=1-cell overlap). Cutting out every boundary cell instead left a
+  // thin slit of missing ground (holes) along the footprint edges, so the ground
+  // never touched the walls
+  let cutMask = buildingMask;
+  if (buildingMask) {
+    cutMask = new Uint8Array(buildingMask);
+    for (let row = 0; row < nr; row++) {
+      for (let col = 0; col < nc; col++) {
+        const i = row * nc + col;
+        if (!buildingMask[i]) continue;
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (!dr && !dc) continue;
+            const rr = row + dr, cc = col + dc;
+            if (rr < 0 || rr >= nr || cc < 0 || cc >= nc || !buildingMask[rr * nc + cc]) { cutMask[i] = 0; dr = 2; break; }
+          }
+        }
+      }
+    }
+  }
   const step = nc * nr > 1000000 ? 2 : 1; // coarser mesh over the big region grid
   // adaptive resolution: a coarse quad whose interior dips > DIP below its
   // corners (a cutting/trench the coarse mesh would bridge over, burying the
@@ -1040,13 +1110,15 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null, roadGround
     return id;
   };
   // building cutout: true if any cell of the (row..row+drs, col..col+dcs) block
-  // is inside a building footprint - the old code only checked the top-left
-  // corner of a coarse quad, so ground was drawn inside building footprints
+  // is inside a building footprint. Coarse blocks only use it to decide whether
+  // to subdivide; the fine quads then drop exactly their own masked cell, so the
+  // cutout edge follows the footprint at cell resolution instead of removing
+  // whole coarse blocks (which left holes/moats around buildings)
   const blockMasked = (row, col, drs, dcs) => {
-    if (!buildingMask) return false;
+    if (!cutMask) return false;
     for (let dr = 0; dr <= drs; dr++) {
       for (let dc = 0; dc <= dcs; dc++) {
-        if (buildingMask[(row + dr) * nc + col + dc]) return true;
+        if (cutMask[(row + dr) * nc + col + dc]) return true;
       }
     }
     return false;
@@ -1058,7 +1130,12 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null, roadGround
       const col1 = Math.min(col + step, nc - 1);
       if (row1 === row || col1 === col) continue; // degenerate edge block (the clamped neighbor covers it)
       const drs = row1 - row, dcs = col1 - col;
-      if (blockMasked(row, col, drs, dcs)) continue; // building cutout
+      // building cutout at CELL resolution: a coarse block that touches the mask
+      // is subdivided into fine quads and only the fine quads on masked cells are
+      // dropped - dropping the whole coarse block left a 1-2 cell wide hole (moat)
+      // around every building, so the ground never touched the building walls
+      const maskedHit = blockMasked(row, col, drs, dcs);
+      if (maskedHit && drs <= 1 && dcs <= 1) continue; // already full resolution: cut out
       const a = emitVertex(row, col);
       const b = emitVertex(row, col1);
       const c = emitVertex(row1, col);
@@ -1079,7 +1156,7 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null, roadGround
           if (g[(row + dr) * nc + col + dc] < bil - DIP) needFine = true;
         }
       }
-      if (needFine && (drs > 1 || dcs > 1)) {
+      if ((needFine || maskedHit) && (drs > 1 || dcs > 1)) {
         // subdivide this quad block into drs x dcs fine (1-cell) quads
         const v = [];
         for (let dr = 0; dr <= drs; dr++) {
@@ -1088,7 +1165,7 @@ export function buildGroundMesh(domfGrid, buildingMask, featH = null, roadGround
         }
         for (let dr = 0; dr < drs; dr++) {
           for (let dc = 0; dc < dcs; dc++) {
-            if (blockMasked(row + dr, col + dc, 0, 0)) continue; // building cutout
+            if (blockMasked(row + dr, col + dc, 0, 0)) continue; // building cutout: drop only this fine quad
             index.push(v[dr][dc], v[dr][dc + 1], v[dr + 1][dc],
                        v[dr][dc + 1], v[dr + 1][dc + 1], v[dr + 1][dc]);
           }

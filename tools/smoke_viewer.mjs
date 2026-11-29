@@ -268,6 +268,42 @@ if (!(roadGround[0] ? gp.getY(0) <= cnnVals[0] + 1e-6 : gp.getY(0) < cnnVals[0])
     const i = cellIdx(cx + osm3d.ORIGIN[0], osm3d.ORIGIN[1] - cz);
     if (!bmask[i]) fail0.push('building way/118555610 footprint not cut out of the ground layer (ground covers the building)');
   }
+  // regression: the ground layer must reach every building footprint edge - no
+  // holes/moat around buildings, so the ground connects to the walls. Every
+  // sampled footprint-boundary cell (or a direct neighbor) must have an emitted
+  // ground vertex; the old coarse-block cutout left these up to 3 cells away
+  {
+    const groundH = osm3d.groundHeightGrid({ header: domH, values: domfGroundVals }, featH, roadGround).gMin;
+    let nSamples = 0, worstDist = 0, worstId = null, nBaseBad = 0;
+    for (let bi = 0; bi < bld.features.length; bi += 17) {
+      const f = bld.features[bi];
+      const ring = osm3d.projectRing(osm3d.ringsOf(f)[0]);
+      // wall base as in src/main.js: lowest ground-layer height along the boundary
+      const base = osm3d.ringBoundaryMinGridHeight(domH, domfGroundVals, groundH, ring) - osm3d.GROUND_OFFSET - 0.05;
+      for (let i = 0; i < ring.length; i++) {
+        const j = (i + 1) % ring.length;
+        for (const [px, pz] of [[ring[i][0], ring[i][1]], [(ring[i][0] + ring[j][0]) / 2, (ring[i][1] + ring[j][1]) / 2]]) {
+          const col = Math.min(Math.max(Math.floor((px + osm3d.ORIGIN[0] - domH.origin_x) / domH.cellsize - 0.5), 0), domH.ncols - 1);
+          const row = Math.min(Math.max(Math.floor((osm3d.ORIGIN[1] - pz - domH.origin_y) / domH.cellsize - 0.5), 0), domH.nrows - 1);
+          let bd = 99, by = null;
+          for (let dr = -3; dr <= 3; dr++) for (let dc = -3; dc <= 3; dc++) {
+            const rr = row + dr, cc = col + dc;
+            if (rr < 0 || rr >= domH.nrows || cc < 0 || cc >= domH.ncols) continue;
+            if (!vY.has(rr * domH.ncols + cc)) continue;
+            const d = Math.max(Math.abs(dr), Math.abs(dc));
+            if (d < bd) { bd = d; by = vY.get(rr * domH.ncols + cc); }
+          }
+          nSamples++;
+          if (bd > worstDist) { worstDist = bd; worstId = f.properties.osm_id; }
+          if (bd > 1) fail0.push(`building way/${f.properties.osm_id}: no ground vertex within 1 cell of the footprint edge (nearest ${bd} cells away) - hole/moat, ground not connected`);
+          // the wall base must sit at/below the adjacent ground surface (buried, not floating)
+          if (by !== null && base > by + 0.06) { nBaseBad++; if (nBaseBad < 5) fail0.push(`building way/${f.properties.osm_id}: wall base ${base.toFixed(2)} floats ${ (base - by).toFixed(2)} m above the adjacent ground ${by.toFixed(2)}`); }
+        }
+      }
+    }
+    if (nSamples < 5000) fail0.push(`footprint-edge ground coverage sample too small: ${nSamples}`);
+    console.error(`footprint-edge check: ${nSamples} samples, worst nearest-ground distance ${worstDist} cells (way/${worstId}), base floating: ${nBaseBad}`);
+  }
 }
 // the ground layer comes from the DOM-filtered grid: the viaduct area
 // (way/1281699603) must be visible in it (elevated above the local DGM), while

@@ -360,10 +360,21 @@ python3 tools/build_protected_mask.py region && python3 tools/learn_dom_mask.py 
    assigned height), so it never occludes features and never z-fights. OSM building footprints
    (`data/osm_buildings_friedenauer_bruecke.geojson`, 4742 ways from the raw bbox
    XML via `tools/extract_buildings.py`, incl. `building:part` ways) are **cut out**
-   of the ground mesh (cell centers inside a footprint are dropped) and rendered
+   of the ground mesh and rendered
    as **extruded prisms**: roof at the median DOM over the footprint (inset 2 m,
    object mask applied) — i.e. building heights come **from the elevation data,
-   not from levels** — walls down to the local DGM. Buildings crossed by a
+   not from levels** — walls down to the lowest **ground-layer** height along the
+   footprint boundary (min over a 5×5 cell band around each boundary sample, minus
+   the ground offset and a small margin), so the walls always reach into the ground
+   and the ground connects to every building — on slopes and next to cuttings the
+   ground at the downhill footprint edge can be meters below the DGM at the
+   centroid, which used to leave the walls floating. The ground-layer cutout is
+   applied at **cell resolution**: coarse mesh blocks touching a footprint are
+   subdivided to full resolution and only the fine quads on cells well inside the
+   footprint (cutout mask eroded by one cell) are dropped, so the ground reaches
+   under the walls (the walls hide the ≤ 1-cell overlap) — dropping whole coarse
+   blocks instead used to remove a 1–2 m wide ring of ground around every building,
+   leaving holes and disconnecting the ground from the walls. Buildings crossed by a
    `tunnel=building_passage` way get an additional **passage cutout**: the
    footprint is split along the way tangent, the walls on the cut edges stop at
    the passage height, and a lintel over the corridor carries the roof (its

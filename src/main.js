@@ -6,8 +6,8 @@ import {
   ORIGIN, projectRing, buildBridgePolys, deckMedians, makeHeightAssigner, areaInsetDomMedian,
   buildFeatureHeightGrid,
   buildPolygonGeometry, buildLineGeometry, buildDomMask, maskAt, dedupeAreas, domWindowMedian,
-  buildGroundMesh, buildBuildingGeometry, rasterizePolysMask,
-  polygonCentroid, ringsOf, renderable, roofHeightWithFallback, inBridgeMask,
+  buildGroundMesh, buildBuildingGeometry, rasterizePolysMask, groundHeightGrid, GROUND_OFFSET,
+  polygonCentroid, ringsOf, renderable, roofHeightWithFallback, inBridgeMask, ringBoundaryMinGridHeight,
   pointInPoly, distToBridgeOutline, RAMP_RADIUS,
   passageCutouts, cutoutRect, passageHeightM, driveSurfaceHeight,
 } from './osm3d.js';
@@ -595,6 +595,11 @@ function wireUi() {
     // every OSM feature -> no z-fighting
     const bmask = rasterizePolysMask(dom.header, bldRings, clearPolys);
     buildingMask = bmask;
+    // the ground height grid is also used for the building bases below, so the
+    // walls reach the exact ground surface (incl. where it is clamped below
+    // roads/rails in cuttings next to a building) and the ground layer connects
+    // to every building
+    const groundH = groundHeightGrid(grids.domf, featH, roadGround).gMin;
     setSplash('building the ground layer mesh (adaptive resolution)…');
     await tick();
     groundMesh = new THREE.Mesh(
@@ -609,7 +614,11 @@ function wireUi() {
       const [cx, cz] = polygonCentroid(ring);
       const domRoof = areaInsetDomMedian(samplers.dom, dom, ring, 2.0, maskFn)
         ?? domWindowMedian(samplers.dom, cx + ORIGIN[0], ORIGIN[1] - cz, 2, maskFn);
-      const base = samplers.dgm(cx + ORIGIN[0], ORIGIN[1] - cz);
+      // walls down to the lowest ground-layer height along the footprint
+      // boundary (minus the mesh's GROUND_OFFSET and a small margin), so they
+      // always connect to the ground layer - on slopes and next to cuttings the
+      // ground at the downhill edge can be meters below the DGM at the centroid
+      const base = ringBoundaryMinGridHeight(dom.header, grids.domf.values, groundH, ring) - GROUND_OFFSET - 0.05;
       // DOM roof height, or the building:levels heuristic if the footprint maps
       // to ground level in the DOM (building newer than the DOM capture)
       const roof = roofHeightWithFallback(domRoof, base, f.properties);
