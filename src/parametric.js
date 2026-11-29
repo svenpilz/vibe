@@ -62,7 +62,8 @@ export function buildTerrainMesh(grid, lut, origin) {
   for (let sr = 0; sr < snr - 1; sr++) {
     for (let sc = 0; sc < snc - 1; sc++) {
       const a = sr * snc + sc;
-      index.push(a, a + snc, a + 1, a + 1, a + snc, a + snc + 1);
+      // winding with upward face normal (row+1 decreases z): visible from above
+      index.push(a, a + 1, a + snc, a + 1, a + snc + 1, a + snc);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -236,10 +237,12 @@ async function main() {
   setSplash('building terrain (DGM base layer)…');
   await new Promise((r) => setTimeout(r, 30));
   groups.terrain = new THREE.Mesh(buildTerrainMesh(dgmGrid, lut, ORIGIN),
-    new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
+    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
   scene.add(groups.terrain);
 
-  const lambert = (color) => new THREE.MeshLambertMaterial({ color });
+  // DoubleSide: ribbon/slab windings depend on travel/ring direction, and the
+  // scene must render from any orbit angle
+  const lambert = (color) => new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
   let counts = {};
   setSplash(`building ${sceneJson.primitives.length} primitives…`);
   for (const prim of sceneJson.primitives) {
