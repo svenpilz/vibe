@@ -39,13 +39,13 @@
    "iou": 1.0
   },
   "road_line": {
-   "ref_px": 75503,
-   "model_px": 75523,
-   "intersection": 75476,
-   "union": 75550,
-   "precision": 0.9994,
-   "recall": 0.9996,
-   "iou": 0.999
+   "ref_px": 22082,
+   "model_px": 22092,
+   "intersection": 22065,
+   "union": 22109,
+   "precision": 0.9988,
+   "recall": 0.9992,
+   "iou": 0.998
   },
   "railway": {
    "ref_px": 4852,
@@ -57,9 +57,9 @@
    "iou": 0.9992
   },
   "overall": {
-   "intersection": 182063,
-   "union": 182358,
-   "iou": 0.9984
+   "intersection": 180363,
+   "union": 180723,
+   "iou": 0.998
   }
  },
  "vertical": {
@@ -70,18 +70,18 @@
     "median_margin_m": 1.0
    },
    "viaduct": {
-    "n": 2,
-    "visible_frac": 0.5,
-    "median_margin_m": 1.136
+    "n": 0,
+    "visible_frac": null,
+    "median_margin_m": null
    },
    "ramp": {
-    "n": 2,
-    "visible_frac": 1.0,
-    "median_margin_m": 0.98
+    "n": 0,
+    "visible_frac": null,
+    "median_margin_m": null
    }
   },
   "ground_lines": {
-   "n": 371,
+   "n": 223,
    "median_abs_diff_m": 0.0
   }
  }

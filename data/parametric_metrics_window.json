@@ -2,58 +2,31 @@
  "mode": "window",
  "counts": {
   "bridge": 1,
-  "street": 4723,
-  "kind:ground": 6137,
-  "kind:bridge": 194,
-  "kind:ramp": 11,
+  "suppressed_line": 1239,
+  "street": 3484,
+  "kind:ground": 4934,
   "railway": 282,
-  "kind:viaduct": 6,
+  "kind:bridge": 161,
+  "kind:under": 17,
   "area": 1345,
   "junction": 175,
   "kind:junction": 168,
-  "kind:under": 9,
+  "kind:ramp": 2,
+  "kind:viaduct": 4,
   "building": 4742
  },
  "bridges": [
   {
    "deck": 53.27,
+   "deck_thickness": 2.5,
+   "deck_bottom": 50.77,
    "n_cells": 2678,
    "mad": 0.19,
-   "clearance_m": 8.469
+   "clearance_m": 5.969
   }
  ],
- "ramps": [
-  {
-   "osm_id": 4463288,
-   "cls": "motorway_link",
-   "deck_end": 53.27000045776367,
-   "ground_end": 44.27682009784289,
-   "mid_dom_diff": 7.76881460279742,
-   "n_vertices": 4
-  },
-  {
-   "osm_id": 59156126,
-   "cls": "motorway_link",
-   "deck_end": 53.27000045776367,
-   "ground_end": 45.57266008753435,
-   "mid_dom_diff": 5.5303514439398995,
-   "n_vertices": 4
-  }
- ],
- "viaducts": [
-  {
-   "osm_id": 407076804,
-   "cls": "motorway",
-   "plateau": 46.9855266862872,
-   "plateau_diff": 3.8247329095216784
-  },
-  {
-   "osm_id": 550086270,
-   "cls": "motorway_link",
-   "plateau": 48.61810894796097,
-   "plateau_diff": 3.049119080415686
-  }
- ],
+ "ramps": [],
+ "viaducts": [],
  "buildings": {
   "total": 4742,
   "fallback": 4422,
@@ -61,6 +34,6 @@
   "roof_mad": 0.26
  },
  "under_bridge": {
-  "checked": 6
+  "checked": 4
  }
 }

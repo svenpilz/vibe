@@ -10,9 +10,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadGrid, loadJson, makeSampler, makeLut } from './grid.js';
-import { ORIGIN } from './osm3d.js';
+import { ORIGIN, pointInPoly } from './osm3d.js';
+import { buildCarMesh, CarSim } from './car.js';
 
 const isBrowser = typeof document !== 'undefined' && typeof window !== 'undefined';
+
+// shared scene groups (filled by main()); used by the mouse handlers
+const groups = { terrain: null, buildings: null, streets: null, railways: null, areas: null, bridges: null };
+let domS = null;
 
 const RIBBON_LIFT = 0.06;   // keep ribbons/slabs just above the terrain to avoid z-fighting
 
@@ -31,23 +36,198 @@ function colorFor(prim) {
   return CLS_COLORS[prim.cls] ?? CLS_COLORS.default;
 }
 
-export function buildTerrainMesh(grid, lut, origin) {
+// Per-cell clamp grid over the (strided) terrain lattice: the terrain is never
+// allowed above featH - so area slabs and ground ribbons (which sit at their
+// fitted height) never z-fight or float above the ground. Mirrors the heightfield
+// viewer's buildFeatureHeightGrid.
+export function buildFeatureHeightGrid(primitives, h) {
+  const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
+  const fh = new Float32Array(nc * nr).fill(Infinity);
+  const mark = (e, n, v) => {
+    const col = Math.floor((e - h.origin_x) / cs);
+    const row = Math.floor((n - h.origin_y) / cs);
+    if (row < 0 || row >= nr || col < 0 || col >= nc) return;
+    const i = row * nc + col;
+    if (v < fh[i]) fh[i] = v;
+  };
+  for (const prim of primitives) {
+    if (prim.type === 'area' || prim.type === 'junction') {
+      const hgt = prim.height - 0.15;
+      for (const ring of prim.rings) {
+        const pts = ring.map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]);
+        const xs = pts.map((p) => p[0]);
+        const ys = pts.map((p) => p[1]);
+        const c0 = Math.max(0, Math.floor((Math.min(...xs) - h.origin_x) / cs));
+        const c1 = Math.min(nc - 1, Math.ceil((Math.max(...xs) - h.origin_x) / cs));
+        const r0 = Math.max(0, Math.floor((Math.min(...ys) - h.origin_y) / cs));
+        const r1 = Math.min(nr - 1, Math.ceil((Math.max(...ys) - h.origin_y) / cs));
+        for (let row = r0; row <= r1; row++) {
+          const n = h.origin_y + (row + 0.5) * cs;
+          for (let col = c0; col <= c1; col++) {
+            const e = h.origin_x + (col + 0.5) * cs;
+            if (pointInPoly(e, n, pts)) mark(e, n, hgt);
+          }
+        }
+      }
+    } else if (prim.type === 'street' || prim.type === 'railway') {
+      if (prim.kind !== 'ground' && prim.kind !== 'under') continue;
+      const pts = prim.line.map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]);
+      const r = prim.width / 2;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [e0, n0] = pts[i];
+        const [e1, n1] = pts[i + 1];
+        const d = Math.hypot(e1 - e0, n1 - n0);
+        const steps = Math.max(1, Math.ceil(d / (cs / 2)));
+        for (let s = 0; s <= steps; s++) {
+          const e = e0 + (e1 - e0) * s / steps;
+          const n = n0 + (n1 - n0) * s / steps;
+          const hv = prim.heights[i] + (prim.heights[i + 1] - prim.heights[i]) * s / steps - 0.1;
+          const c0 = Math.max(0, Math.floor((e - r - h.origin_x) / cs));
+          const c1 = Math.min(nc - 1, Math.ceil((e + r - h.origin_x) / cs));
+          const r0 = Math.max(0, Math.floor((n - r - h.origin_y) / cs));
+          const r1 = Math.min(nr - 1, Math.ceil((n + r - h.origin_y) / cs));
+          for (let row = r0; row <= r1; row++) {
+            const nn = h.origin_y + (row + 0.5) * cs;
+            for (let col = c0; col <= c1; col++) {
+              const ee = h.origin_x + (col + 0.5) * cs;
+              if (Math.hypot(ee - e, nn - n) <= r) mark(ee, nn, hv);
+            }
+          }
+        }
+      }
+    }
+  }
+  return fh;
+}
+
+// Drivable surface grids over the strided lattice: driveH is the ground-level
+// surface (terrain; canyon-filled under bridge footprints; ground/under roads,
+// ramps and viaducts stamped at their fitted heights), deckH is the bridge deck
+// over the footprints. The car takes the deck only while already at deck level,
+// otherwise it drives on the ground under the bridge (hollow deck).
+export function buildDriveGrids(primitives, sh, terrainAt, bridgePolys) {
+  const nc = sh.ncols, nr = sh.nrows, cs = sh.cellsize;
+  const driveH = new Float32Array(nc * nr);
+  const deckH = new Float32Array(nc * nr).fill(-Infinity);
+  for (let row = 0; row < nr; row++) {
+    for (let col = 0; col < nc; col++) {
+      const e = sh.origin_x + (col + 0.5) * cs;
+      const n = sh.origin_y + (row + 0.5) * cs;
+      driveH[row * nc + col] = terrainAt(e, n);
+    }
+  }
+  const bboxes = bridgePolys.map((poly) => {
+    const xs = poly.map((p) => p[0]);
+    const ys = poly.map((p) => p[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  });
+  const stampLine = (grid, pts, heights, width) => {
+    const r = width / 2;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [e0, n0] = pts[i];
+      const [e1, n1] = pts[i + 1];
+      const d = Math.hypot(e1 - e0, n1 - n0);
+      const steps = Math.max(1, Math.ceil(d / (cs / 2)));
+      for (let s = 0; s <= steps; s++) {
+        const e = e0 + (e1 - e0) * s / steps;
+        const n = n0 + (n1 - n0) * s / steps;
+        const hv = heights[i] + (heights[i + 1] - heights[i]) * s / steps;
+        const c0 = Math.max(0, Math.floor((e - r - sh.origin_x) / cs));
+        const c1 = Math.min(nc - 1, Math.ceil((e + r - sh.origin_x) / cs));
+        const r0 = Math.max(0, Math.floor((n - r - sh.origin_y) / cs));
+        const r1 = Math.min(nr - 1, Math.ceil((n + r - sh.origin_y) / cs));
+        for (let row = r0; row <= r1; row++) {
+          const nn = sh.origin_y + (row + 0.5) * cs;
+          for (let col = c0; col <= c1; col++) {
+            const ee = sh.origin_x + (col + 0.5) * cs;
+            if (Math.hypot(ee - e, nn - n) <= r) grid[row * nc + col] = hv;
+          }
+        }
+      }
+    }
+  };
+  const stampPoly = (grid, ring, h) => {
+    const pts = ring.map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]);
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    const c0 = Math.max(0, Math.floor((Math.min(...xs) - sh.origin_x) / cs));
+    const c1 = Math.min(nc - 1, Math.ceil((Math.max(...xs) - sh.origin_x) / cs));
+    const r0 = Math.max(0, Math.floor((Math.min(...ys) - sh.origin_y) / cs));
+    const r1 = Math.min(nr - 1, Math.ceil((Math.max(...ys) - sh.origin_y) / cs));
+    for (let row = r0; row <= r1; row++) {
+      const n = sh.origin_y + (row + 0.5) * cs;
+      for (let col = c0; col <= c1; col++) {
+        const e = sh.origin_x + (col + 0.5) * cs;
+        if (pointInPoly(e, n, pts)) grid[row * nc + col] = h;
+      }
+    }
+  };
+  for (const prim of primitives) {
+    if (prim.type === 'street' || prim.type === 'railway') {
+      const pts = prim.line.map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]);
+      if (prim.kind === 'bridge') stampLine(deckH, pts, prim.heights, prim.width);
+      else stampLine(driveH, pts, prim.heights, prim.width);
+    } else if (prim.type === 'area' || prim.type === 'junction') {
+      for (const ring of prim.rings) {
+        if (prim.kind === 'bridge') stampPoly(deckH, ring, prim.height);
+        else stampPoly(driveH, ring, prim.height);
+      }
+    } else if (prim.type === 'bridge') {
+      stampPoly(deckH, prim.ring, prim.deck);
+    }
+  }
+  return { header: sh, driveH, deckH, bridgePolys, bboxes };
+}
+
+function sampleGrid(sh, arr, e, n) {
+  const nc = sh.ncols, nr = sh.nrows, cs = sh.cellsize;
+  let col = (e - sh.origin_x) / cs - 0.5;
+  let row = (n - sh.origin_y) / cs - 0.5;
+  col = Math.min(Math.max(col, 0), nc - 1 - 1e-9);
+  row = Math.min(Math.max(row, 0), nr - 1 - 1e-9);
+  const c0 = Math.floor(col), r0 = Math.floor(row);
+  const c1 = Math.min(c0 + 1, nc - 1), r1 = Math.min(r0 + 1, nr - 1);
+  const fx = col - c0, fy = row - r0;
+  return (arr[r0 * nc + c0] * (1 - fx) * (1 - fy) + arr[r0 * nc + c1] * fx * (1 - fy)
+    + arr[r1 * nc + c0] * (1 - fx) * fy + arr[r1 * nc + c1] * fx * fy);
+}
+
+export function buildTerrainMesh(grid, lut, origin, canyonSampler = null, bridgePolys = [], featH = null) {
   const h = grid.header;
   const vals = grid.values;
   const nc = h.ncols, nr = h.nrows, cs = h.cellsize;
   const step = nc * nr > 1000000 ? 2 : 1;
   const snc = Math.ceil(nc / step);
   const snr = Math.ceil(nr / step);
+  const sh = { origin_x: h.origin_x, origin_y: h.origin_y, cellsize: cs * step, ncols: snc, nrows: snr };
   const positions = new Float32Array(snc * snr * 3);
   const colors = new Float32Array(snc * snr * 3);
   const index = [];
+  // under bridge footprints the raw DGM is not robust (dune artifacts in the
+  // occluded cutting) - use the canyon-filled DGM there, so the space under the
+  // deck stays open and passable (cars/trains drive through the cut)
+  const bboxes = bridgePolys.map((poly) => {
+    const xs = poly.map((p) => p[0]);
+    const ys = poly.map((p) => p[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  });
+  const underBridge = (e, n) => {
+    if (!canyonSampler) return false;
+    for (let k = 0; k < bridgePolys.length; k++) {
+      const [x0, y0, x1, y1] = bboxes[k];
+      if (e < x0 || e > x1 || n < y0 || n > y1) continue;
+      if (pointInPoly(e, n, bridgePolys[k])) return true;
+    }
+    return false;
+  };
   for (let row = 0, sr = 0; row < nr; row += step, sr++) {
     for (let col = 0, sc = 0; col < nc; col += step, sc++) {
       const i = row * nc + col;
       const si = sr * snc + sc;
       const e = h.origin_x + (col + 0.5) * cs;
       const n = h.origin_y + (row + 0.5) * cs;
-      const v = vals[i];
+      let v = underBridge(e, n) ? canyonSampler(e, n) : vals[i];
+      if (featH && featH[si] < v) v = featH[si];   // never above a feature slab/ribbon
       positions[si * 3] = e - origin[0];
       positions[si * 3 + 1] = v === h.nodata ? 0 : v;
       positions[si * 3 + 2] = origin[1] - n;
@@ -184,20 +364,64 @@ export function ribbonGeometry(line, heights, width) {
   return geo;
 }
 
-export function buildingGeometry(ring, base, roof) {
-  // prism: top ring at roof, bottom ring at base, side walls
+export function buildingGeometry(ring, base, roof, shape = 'flat', roofHeight = 0) {
+  // prism with walls base->eave and a roof on top. `roof` is the DOM-fitted
+  // mid-roof height, so eave = roof - roofHeight/2, ridge/apex = roof + roofHeight/2.
   const r = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
     ? ring.slice(0, -1) : ring.slice();
   const n = r.length;
   const pos = [];
   const index = [];
-  for (const [x, z] of r) pos.push(x, roof, z);
-  for (const [x, z] of r) pos.push(x, base, z);
-  const tris = triangulateRing(r);
-  for (const t of tris) index.push(t);
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    index.push(n + i, n + j, j, j, i, n + i);
+  if (shape === 'flat' || roofHeight <= 0) {
+    for (const [x, z] of r) pos.push(x, roof, z);
+    for (const [x, z] of r) pos.push(x, base, z);
+    const tris = triangulateRing(r);
+    for (const t of tris) index.push(t);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      index.push(n + i, n + j, j, j, i, n + i);
+    }
+  } else {
+    const eave = Math.max(base + 0.3, roof - roofHeight / 2);
+    const ridge = roof + roofHeight / 2;
+    const xs = r.map((p) => p[0]);
+    const zs = r.map((p) => p[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+    // walls: eave ring (top) + base ring (bottom)
+    for (const [x, z] of r) pos.push(x, eave, z);
+    for (const [x, z] of r) pos.push(x, base, z);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      index.push(n + i, n + j, j, j, i, n + i);
+    }
+    if (shape === 'pyramidal') {
+      const apex = pos.length / 3;
+      pos.push(cx, ridge, cz);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        index.push(i, j, apex);
+      }
+    } else {
+      // gabled: ridge line along the longer bbox axis through the centroid
+      const dx = Math.max(...xs) - Math.min(...xs);
+      const dz = Math.max(...zs) - Math.min(...zs);
+      const horiz = dx >= dz;
+      const L = (horiz ? dx : dz) * 0.8;
+      const r1 = [horiz ? cx - L / 2 : cx, horiz ? cz : cz - L / 2];
+      const r2 = [horiz ? cx + L / 2 : cx, horiz ? cz : cz + L / 2];
+      const sideOf = (p) => (horiz ? p[1] - cz : p[0] - cx);
+      for (const sideSign of [1, -1]) {
+        // slope polygon in ring order: ridge end -> side vertices -> other ridge end
+        const poly2d = [r1, ...r.filter((p) => sideSign * sideOf(p) >= 0), r2];
+        const baseOff = pos.length / 3;
+        for (const p of poly2d) {
+          const isRidge = p === r1 || p === r2;
+          pos.push(p[0], isRidge ? ridge : eave, p[1]);
+        }
+        for (const t of triangulateRing(poly2d)) index.push(baseOff + t);
+      }
+    }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
@@ -206,15 +430,40 @@ export function buildingGeometry(ring, base, roof) {
   return geo;
 }
 
-function bridgeMeshes(prim, dgmSample, lambert) {
-  const meshes = [new THREE.Mesh(slabGeometry([prim.ring], prim.deck, dgmSample), lambert(0x8a8f98))];
-  for (const [x, z, ground] of prim.piers || []) {
-    const h = Math.max(0.5, prim.deck - ground);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(1.4, h, 1.4), lambert(0x777d88));
-    box.position.set(x, ground + h / 2, z);
-    meshes.push(box);
+// Merge many small geometries (absolute positions) into one vertex-colored
+// geometry: cuts the draw calls from ~11k meshes to one per group.
+export function mergeGeometries(items) {
+  let vTotal = 0;
+  let iTotal = 0;
+  for (const { geo } of items) {
+    vTotal += geo.getAttribute('position').count;
+    iTotal += geo.getIndex().count;
   }
-  return meshes;
+  const pos = new Float32Array(vTotal * 3);
+  const col = new Float32Array(vTotal * 3);
+  const idx = new Uint32Array(iTotal);
+  let vo = 0;
+  let io = 0;
+  for (const { geo, color } of items) {
+    const p = geo.getAttribute('position');
+    pos.set(p.array, vo * 3);
+    const c = new THREE.Color(color);
+    for (let i = 0; i < p.count; i++) {
+      col[(vo + i) * 3] = c.r;
+      col[(vo + i) * 3 + 1] = c.g;
+      col[(vo + i) * 3 + 2] = c.b;
+    }
+    const gi = geo.getIndex();
+    for (let i = 0; i < gi.count; i++) idx[io + i] = gi.getX(i) + vo;
+    vo += p.count;
+    io += gi.count;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 async function main() {
@@ -227,44 +476,107 @@ async function main() {
   // grid.js appends the build-id cache-buster (window.__BUILD_ID__, injected by
   // tools/build_static.mjs) to every asset URL, so a new deploy is never served
   // from a stale browser cache
-  const [sceneJson, dgmGrid, lutJson] = await Promise.all([
+  const [sceneJson, dgmGrid, canyonGrid, domGrid, lutJson] = await Promise.all([
     loadJson('data/parametric_scene.json'),
     loadGrid('data/dgm_osm_region'),
+    loadGrid('data/dgm_canyon_osm_region'),
+    loadGrid('data/dom_osm_region'),
     loadJson('data/raw/dgm_height_lut.json'),
   ]);
   const lut = makeLut(lutJson);
   const dgmS = makeSampler(dgmGrid);
+  const canyonS = makeSampler(canyonGrid);
+  domS = makeSampler(domGrid);
   const dgmSample = (x, z) => dgmS(x + ORIGIN[0], ORIGIN[1] - z);
+  const bridgePolysUtm = sceneJson.primitives
+    .filter((p) => p.type === 'bridge')
+    .map((p) => p.ring.map(([x, z]) => [x + ORIGIN[0], ORIGIN[1] - z]));
 
-  const groups = { terrain: null, buildings: null, streets: null, railways: null, areas: null, bridges: null };
   setSplash('building terrain (DGM base layer)…');
   await new Promise((r) => setTimeout(r, 30));
-  groups.terrain = new THREE.Mesh(buildTerrainMesh(dgmGrid, lut, ORIGIN),
+  const step = dgmGrid.header.ncols * dgmGrid.header.nrows > 1000000 ? 2 : 1;
+  const stridedHeader = {
+    origin_x: dgmGrid.header.origin_x, origin_y: dgmGrid.header.origin_y,
+    cellsize: dgmGrid.header.cellsize * step,
+    ncols: Math.ceil(dgmGrid.header.ncols / step), nrows: Math.ceil(dgmGrid.header.nrows / step),
+  };
+  const featH = buildFeatureHeightGrid(sceneJson.primitives, stridedHeader);
+  groups.terrain = new THREE.Mesh(
+    buildTerrainMesh(dgmGrid, lut, ORIGIN, canyonS, bridgePolysUtm, featH),
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
+
+  // drivable surface from the fitted primitives: ground-level driveH (canyon
+  // ground under bridges, ramps/viaducts at their fitted heights) + deckH over
+  // the bridge footprints
+  const bridgeBoxesUtm = bridgePolysUtm.map((poly) => {
+    const xs = poly.map((p) => p[0]);
+    const ys = poly.map((p) => p[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  });
+  const terrainAt = (e, n) => {
+    for (let k = 0; k < bridgePolysUtm.length; k++) {
+      const [x0, y0, x1, y1] = bridgeBoxesUtm[k];
+      if (e < x0 || e > x1 || n < y0 || n > y1) continue;
+      if (pointInPoly(e, n, bridgePolysUtm[k])) return canyonS(e, n);
+    }
+    return dgmS(e, n);
+  };
+  const drive = buildDriveGrids(sceneJson.primitives, stridedHeader, terrainAt, bridgePolysUtm);
+  const driveBounds = {
+    minX: stridedHeader.origin_x - ORIGIN[0], maxX: stridedHeader.origin_x + stridedHeader.ncols * stridedHeader.cellsize - ORIGIN[0],
+    minZ: ORIGIN[1] - (stridedHeader.origin_y + stridedHeader.nrows * stridedHeader.cellsize), maxZ: ORIGIN[1] - stridedHeader.origin_y,
+  };
+  const driveHeightAt = (x, z) => {
+    const e = x + ORIGIN[0];
+    const n = ORIGIN[1] - z;
+    for (let k = 0; k < drive.bridgePolys.length; k++) {
+      const [x0, y0, x1, y1] = drive.bboxes[k];
+      if (e < x0 || e > x1 || n < y0 || n > y1) continue;
+      if (!pointInPoly(e, n, drive.bridgePolys[k])) continue;
+      const deck = sampleGrid(drive.header, drive.deckH, e, n);
+      // deck only while already at deck level - otherwise the hollow space
+      // under the bridge stays drivable on the canyon ground
+      if (deck > -1e8 && carSim.y >= deck - 1.0) return deck;
+      break;
+    }
+    return sampleGrid(drive.header, drive.driveH, e, n);
+  };
   scene.add(groups.terrain);
 
-  // DoubleSide: ribbon/slab windings depend on travel/ring direction, and the
-  // scene must render from any orbit angle
-  const lambert = (color) => new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
   let counts = {};
   setSplash(`building ${sceneJson.primitives.length} primitives…`);
+  // collect per-group geometry lists, then merge each group into a single
+  // vertex-colored mesh (one draw call per group instead of one per primitive)
+  const geoms = { buildings: [], streets: [], railways: [], areas: [], bridges: [] };
   for (const prim of sceneJson.primitives) {
     if (prim.type === 'building') {
-      if (!groups.buildings) { groups.buildings = new THREE.Group(); scene.add(groups.buildings); }
-      groups.buildings.add(new THREE.Mesh(buildingGeometry(prim.ring, prim.base, prim.roof),
-        lambert(prim.fallback ? 0xb9a88f : 0xc9c2b4)));
+      geoms.buildings.push({
+        geo: buildingGeometry(prim.ring, prim.base, prim.roof, prim.roof_shape || 'flat', prim.roof_height || 0),
+        color: prim.fallback ? 0xb9a88f : 0xc9c2b4,
+      });
     } else if (prim.type === 'street' || prim.type === 'railway') {
-      const g = prim.type === 'railway' ? 'railways' : 'streets';
-      if (!groups[g]) { groups[g] = new THREE.Group(); scene.add(groups[g]); }
-      groups[g].add(new THREE.Mesh(ribbonGeometry(prim.line, prim.heights, prim.width), lambert(colorFor(prim))));
+      geoms[prim.type === 'railway' ? 'railways' : 'streets'].push({
+        geo: ribbonGeometry(prim.line, prim.heights, prim.width),
+        color: colorFor(prim),
+      });
     } else if (prim.type === 'area' || prim.type === 'junction') {
-      if (!groups.areas) { groups.areas = new THREE.Group(); scene.add(groups.areas); }
-      groups.areas.add(new THREE.Mesh(slabGeometry(prim.rings, prim.height, dgmSample), lambert(colorFor(prim))));
+      geoms.areas.push({ geo: slabGeometry(prim.rings, prim.height, dgmSample), color: colorFor(prim) });
     } else if (prim.type === 'bridge') {
-      if (!groups.bridges) { groups.bridges = new THREE.Group(); scene.add(groups.bridges); }
-      groups.bridges.add(...bridgeMeshes(prim, dgmSample, lambert));
+      geoms.bridges.push({ geo: buildingGeometry(prim.ring, prim.deck_bottom, prim.deck, 'flat', 0), color: 0x8a8f98 });
+      for (const [x, z, ground] of prim.piers || []) {
+        const h = Math.max(0.5, prim.deck_bottom - ground);
+        const box = new THREE.BoxGeometry(1.4, h, 1.4);
+        box.translate(x, ground + h / 2, z);
+        geoms.bridges.push({ geo: box, color: 0x777d88 });
+      }
     }
     counts[prim.type + ':' + (prim.kind || '')] = (counts[prim.type + ':' + (prim.kind || '')] || 0) + 1;
+  }
+  const mergedMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  for (const [name, items] of Object.entries(geoms)) {
+    if (!items.length) continue;
+    groups[name] = new THREE.Mesh(mergeGeometries(items), mergedMat);
+    scene.add(groups[name]);
   }
 
   for (const [key, id] of [['terrain', 'showTerrain'], ['buildings', 'showBuildings'],
@@ -273,25 +585,90 @@ async function main() {
     const el = document.getElementById(id);
     if (el) el.addEventListener('change', () => { if (groups[key]) groups[key].visible = el.checked; });
   }
+  const driveCb = document.getElementById('driveMode');
+  if (driveCb) driveCb.addEventListener('change', () => setCarMode(driveCb.checked));
 
+  // same mouse controls as the heightfield viewer (src/main.js): wheel zooms at
+  // the cursor (zoomToCursor), left-drag pans in the ground plane
+  // (screenSpacePanning=false), right-drag rotates around the point under the
+  // cursor (pointerdown raycast sets the orbit target)
   const raycaster = new THREE.Raycaster();
-  const mouse = new THREE.Vector2();
+  const pointer = new THREE.Vector2();
+  renderer.domElement.addEventListener('contextmenu', (ev) => ev.preventDefault());
   renderer.domElement.addEventListener('pointermove', (ev) => {
-    mouse.x = (ev.clientX / window.innerWidth) * 2 - 1;
-    mouse.y = -(ev.clientY / window.innerHeight) * 2 + 1;
-    raycaster.setFromCamera(mouse, camera);
-    const hit = groups.terrain ? raycaster.intersectObject(groups.terrain)[0] : null;
-    if (hit) {
-      const e = hit.point.x + ORIGIN[0];
-      const n = ORIGIN[1] - hit.point.z;
-      readoutEl.textContent = `UTM33 ${e.toFixed(1)} E / ${n.toFixed(1)} N · DGM ${hit.point.y.toFixed(2)} m`;
+    if (!groups.terrain) return;
+    pointer.x = (ev.clientX / window.innerWidth) * 2 - 1;
+    pointer.y = -(ev.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.intersectObject(groups.terrain)[0];
+    if (!hit) {
+      readoutEl.textContent = '';
+      return;
     }
+    const e = hit.point.x + ORIGIN[0];
+    const n = ORIGIN[1] - hit.point.z;
+    const dgm = dgmS(e, n);
+    const dom = domS ? domS(e, n) : dgm;
+    readoutEl.textContent = `E ${e.toFixed(1)} N ${n.toFixed(1)} | DGM ${dgm.toFixed(2)} m | DOM ${dom.toFixed(2)} m | Δ ${(dom - dgm).toFixed(2)} m`;
+  });
+  renderer.domElement.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 2) return;
+    pointer.x = (ev.clientX / window.innerWidth) * 2 - 1;
+    pointer.y = -(ev.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.intersectObjects(
+      Object.values(groups).filter(Boolean), true)[0];
+    if (hit) {
+      controls.target.copy(hit.point);
+      return;
+    }
+    const p = raycaster.ray.intersectPlane(
+      new THREE.Plane(new THREE.Vector3(0, 1, 0), -controls.target.y), new THREE.Vector3());
+    if (p) controls.target.copy(p);
   });
 
   splashEl.classList.add('hidden');
   console.log('parametric scene counts:', counts);
+
+  // drive mode (same arcade car as the heightfield viewer, C toggles): the car
+  // follows the fitted drive surface - no jumps, because shared vertices of
+  // connected ways carry identical fitted heights and the deck/ground rule is
+  // continuous
+  const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
-    controls.update();
+    const dt = Math.min(clock.getDelta(), 0.05);
+    if (carMode) {
+      const input = carInput();
+      carSim.update(dt, input, driveHeightAt, driveBounds);
+      if (!carMesh) {
+        carMesh = buildCarMesh();
+        scene.add(carMesh);
+      }
+      carMesh.position.set(carSim.x, carSim.y + 0.02, carSim.z);
+      carMesh.rotation.order = 'YXZ';
+      carMesh.rotation.set(carSim.pitch, carSim.heading, carSim.roll);
+      const spin = (carSim.speed / carSim.p.wheelRadius) * dt;
+      for (const w of carMesh.userData.wheels) {
+        w.spin.rotation.x += spin;
+        if (w.steer) w.steer.rotation.y = -input.steer * 0.45;
+      }
+      const fx = Math.sin(carSim.heading);
+      const fz = Math.cos(carSim.heading);
+      const k = 1 - Math.exp(-8 * dt);
+      camera.position.x += (carSim.x - fx * chaseDist - camera.position.x) * k;
+      camera.position.y += (carSim.y + 3.2 - camera.position.y) * k;
+      camera.position.z += (carSim.z - fz * chaseDist - camera.position.z) * k;
+      camera.lookAt(carSim.x + fx * 6, carSim.y + 1.4, carSim.z + fz * 6);
+      const fov = 55 + Math.min(12, Math.abs(carSim.speed) * 0.25);
+      if (Math.abs(camera.fov - fov) > 0.05) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+      controls.target.set(carSim.x, carSim.y, carSim.z);
+      readoutEl.textContent = `car ${Math.abs(carSim.speed * 3.6).toFixed(0)} km/h | E ${(carSim.x + ORIGIN[0]).toFixed(1)} N ${(ORIGIN[1] - carSim.z).toFixed(1)} | ${carSim.y.toFixed(2)} m`;
+    } else {
+      controls.update();
+    }
     renderer.render(scene, camera);
   });
 }
@@ -300,6 +677,42 @@ let renderer = null;
 let scene = null;
 let camera = null;
 let controls = null;
+
+// drive mode state (car.js CarSim), C toggles car vs mouse controls
+const carSim = new CarSim();
+let carMesh = null;
+let carMode = false;
+let chaseDist = 9;
+const keys = new Set();
+
+function carInput() {
+  const throttle = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0)
+    - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+  const steer = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
+    - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
+  return { throttle, steer, handbrake: keys.has('Space') };
+}
+
+function setCarMode(on) {
+  if (on === carMode) return;
+  carMode = on;
+  const cb = document.getElementById('driveMode');
+  if (cb) cb.checked = on;
+  if (controls) controls.enabled = !on;
+  if (on) {
+    const t = controls.target;
+    const dx = t.x - camera.position.x;
+    const dz = t.z - camera.position.z;
+    const heading = Math.hypot(dx, dz) > 1 ? Math.atan2(dx, dz) : 0;
+    carSim.reset(t.x, t.z, heading);
+  }
+  const helpEl = document.getElementById('help');
+  if (helpEl) {
+    helpEl.textContent = carMode
+      ? 'Drive: W/S or ↑/↓ throttle & brake · A/D or ←/→ steer · Space handbrake · wheel camera distance · C or Esc mouse controls'
+      : 'Controls: left-drag pan · right-drag rotate around cursor · wheel zoom at cursor · C drive the car';
+  }
+}
 
 if (isBrowser) {
   renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -337,6 +750,20 @@ if (isBrowser) {
     get renderer() { return renderer; },
     ready: false,
   };
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.code === 'KeyC' && !ev.repeat) { setCarMode(!carMode); return; }
+    if (ev.code === 'Escape' && carMode) { setCarMode(false); return; }
+    keys.add(ev.code);
+    if (carMode && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(ev.code)) ev.preventDefault();
+  });
+  window.addEventListener('keyup', (ev) => keys.delete(ev.code));
+  window.addEventListener('blur', () => keys.clear());
+  renderer.domElement.addEventListener('wheel', (ev) => {
+    if (!carMode) return;
+    ev.preventDefault();
+    chaseDist = Math.min(20, Math.max(5, chaseDist + ev.deltaY * 0.01));
+  }, { passive: false });
 
   main().then(() => { window.__parametric.ready = true; }).catch((e) => {
     const el = document.getElementById('splashMsg');

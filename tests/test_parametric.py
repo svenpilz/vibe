@@ -30,6 +30,7 @@ class TestParametricModelFit(unittest.TestCase):
         cls.scene, cls.metrics = pm.build_scene('window')
         cls.dgm = pm.load_grid_arr('dgm_friedenauer_bruecke')
         cls.dom = pm.load_grid_arr('dom_friedenauer_bruecke')
+        cls.canyon = pm.load_grid_arr('dgm_canyon_friedenauer_bruecke')
         cls.bridge_polys = hf.bridge_polygons(hf.load_osm())
         cls.prims = cls.scene['primitives']
         cls.by_kind = {}
@@ -43,6 +44,64 @@ class TestParametricModelFit(unittest.TestCase):
         kinds = {p.get('kind') for p in self.prims if 'kind' in p}
         for k in ('ground', 'bridge', 'ramp', 'viaduct', 'under'):
             self.assertIn(k, kinds, f'primitive kind {k} missing')
+
+    def test_no_ramp_passes_under_a_bridge(self):
+        # a road that crosses a bridge footprint passes UNDER it - it must never
+        # be classified as a ramp (regression: it used to mimic a ramp profile)
+        for p in self.prims:
+            if p.get('kind') != 'ramp' or p['type'] not in ('street', 'railway'):
+                continue
+            pts = [(x + hf.BRIDGE_E, hf.BRIDGE_N - z) for x, z in p['line']]
+            for poly in self.bridge_polys:
+                self.assertLess(pm.line_crosses_ring(pts, poly), 2,
+                                f'ramp {p.get("osm_id")} crosses bridge footprint')
+
+    def test_bridge_decks_are_extruded_and_hollow(self):
+        bridges = [p for p in self.prims if p['type'] == 'bridge']
+        self.assertTrue(bridges)
+        for b in bridges:
+            t = b['deck_thickness']
+            self.assertGreaterEqual(t, 0.8)
+            self.assertLessEqual(t, 2.5)
+            self.assertAlmostEqual(b['deck'] - b['deck_bottom'], t, places=2)
+            grounds = [pi[2] for pi in b['piers']]
+            if grounds:
+                self.assertGreater(b['deck_bottom'] - min(grounds), 0.5,
+                                   'deck bottom must clear the ground (hollow underneath)')
+
+    def test_roof_shapes_from_osm(self):
+        import collections
+        shapes = collections.Counter(p.get('roof_shape', 'flat')
+                                     for p in self.prims if p['type'] == 'building')
+        self.assertGreater(shapes.get('gabled', 0), 100)
+        self.assertGreater(shapes.get('pyramidal', 0), 50)
+        for p in self.prims:
+            if p['type'] != 'building':
+                continue
+            if p['roof_shape'] == 'flat':
+                self.assertEqual(p['roof_height'], 0.0)
+            else:
+                self.assertGreaterEqual(p['roof_height'], 1.5)
+                self.assertLessEqual(p['roof_height'], 8.0)
+
+    def test_shared_vertices_have_identical_heights(self):
+        # ways sharing an OSM node must get identical fitted heights there,
+        # otherwise a car driving the model jumps at the shared vertex
+        from collections import defaultdict
+        shared = defaultdict(list)
+        for p in self.prims:
+            if p.get('kind') in ('bridge', 'ramp', 'viaduct') and p['type'] in ('street', 'railway'):
+                for (x, z), h in zip(p['line'], p['heights']):
+                    shared[(round(x, 2), round(z, 2))].append(h)
+        multi = {k: v for k, v in shared.items() if len(v) > 1}
+        self.assertGreater(len(multi), 10, 'need shared vertices between elevated ways')
+        for k, hs in multi.items():
+            self.assertAlmostEqual(max(hs) - min(hs), 0.0, places=2,
+                                   f'shared vertex {k} has jumping heights {hs}')
+
+    def test_centerlines_suppressed_by_areas(self):
+        self.assertGreater(self.metrics['counts'].get('suppressed_line', 0), 50,
+                           'lines covered by a same-type area must be suppressed')
 
     def test_bridge_deck_height_matches_dom_minus_dgm(self):
         bridges = self.by_kind.get('bridge', [])
@@ -58,10 +117,11 @@ class TestParametricModelFit(unittest.TestCase):
                                 'bridge needs piers down to the ground')
 
     def test_ramp_profiles_connect_ground_to_deck(self):
-        ramps = [p for p in self.prims if p.get('kind') == 'ramp' and p['type'] in ('street', 'railway')]
-        self.assertTrue(ramps, 'need ramp lines in the window')
+        ramps = [p for p in self.prims if p.get('kind') == 'ramp']
+        self.assertTrue(ramps, 'need ramps in the window')
         decks = [p['deck'] for p in self.prims if p['type'] == 'bridge']
-        for r in ramps:
+        line_ramps = [r for r in ramps if r['type'] in ('street', 'railway')]
+        for r in line_ramps:
             hs = r['heights']
             self.assertGreaterEqual(len(hs), 2)
             span = max(hs) - min(hs)
@@ -71,6 +131,16 @@ class TestParametricModelFit(unittest.TestCase):
             self.assertTrue(mono, f'ramp {r.get("osm_id")} profile not monotone')
             self.assertTrue(any(abs(max(hs) - d) < 1.5 for d in decks),
                             f'ramp {r.get("osm_id")} does not reach a deck level')
+        # ramp areas sit between ground and deck level
+        for r in ramps:
+            if r['type'] in ('street', 'railway'):
+                continue
+            ring = [(q[0] + hf.BRIDGE_E, hf.BRIDGE_N - q[1]) for q in r['rings'][0]]
+            g, _ = pm.poly_cells_median(self.dgm, ring, 1.0)
+            if g is None:
+                continue
+            self.assertGreater(r['height'], g + 0.3, 'ramp area must be elevated')
+            self.assertLessEqual(r['height'], max(decks) + 0.5, 'ramp area above deck?')
         for m in self.metrics['ramps']:
             self.assertGreaterEqual(m['mid_dom_diff'], 1.0,
                                     'ramp middle must be elevated in DOM-DGM')
@@ -83,20 +153,21 @@ class TestParametricModelFit(unittest.TestCase):
         bridge_prims = [p for p in self.prims if p['type'] == 'bridge']
         deck = max(p['deck'] for p in bridge_prims)
         checked = 0
-        for p in self.by_kind.get('ground', []):
+        for p in self.by_kind.get('ground', []) + self.by_kind.get('under', []):
             if p['type'] not in ('street', 'railway'):
                 continue
             ring = [(x + hf.BRIDGE_E, hf.BRIDGE_N - z) for x, z in p['line']]
-            inside = sum(1 for e, n in ring if hf.in_bridge_mask(e, n, self.bridge_polys))
+            inside = sum(1 for e, n in ring
+                         if any(hf.point_in_poly(e, n, poly) for poly in self.bridge_polys))
             if inside == 0:
                 continue
             checked += 1
             for (x, z), h in zip(p['line'], p['heights']):
                 e, n = x + hf.BRIDGE_E, hf.BRIDGE_N - z
-                if hf.in_bridge_mask(e, n, self.bridge_polys):
-                    dgm = hf.sample(self.dgm, e, n)
-                    self.assertLessEqual(h, dgm + 0.5,
-                                         'under-bridge vertex must stay at the DGM')
+                if any(hf.point_in_poly(e, n, poly) for poly in self.bridge_polys):
+                    ground = hf.sample(self.canyon, e, n)
+                    self.assertLessEqual(h, ground + 0.5,
+                                         'under-bridge vertex must stay at the canyon ground')
                     containing = hf.deck_at(e, n, self.bridge_polys,
                                             hf.deck_medians(self.dom, self.bridge_polys))
                     top = containing if containing is not None else deck
@@ -300,7 +371,8 @@ class TestParametricSceneFile(unittest.TestCase):
     def test_metrics(self):
         m = self.metrics
         self.assertGreaterEqual(len(m['bridges']), 20)
-        self.assertGreaterEqual(len(m['ramps']), 5)
+        self.assertGreaterEqual(m['counts'].get('kind:ramp', 0), 10)
+        self.assertGreaterEqual(len(m['ramps']), 1)
         self.assertGreaterEqual(len(m['viaducts']), 5)
         self.assertLess(m['buildings']['fallback_frac'], 0.5)
         self.assertLess(m['buildings']['roof_mad'], 1.0,

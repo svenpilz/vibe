@@ -159,6 +159,32 @@ def build_masks(mode, stride=1):
                         if math.hypot(ee - e, nn - n) <= r:
                             mask[row * nc + col] = 1
 
+    # area:highway polygons by class+layer - used to suppress covered centerlines
+    # in the reference exactly like the model does (main branch centerline rule)
+    area_infos = []
+    for f in hf.dedupe_areas(osm)['features']:
+        p = f['properties']
+        if 'area:highway' not in p:
+            continue
+        rings = hf.geojson_rings(f)
+        if not rings:
+            continue
+        poly = hf.project_ring(rings[0])
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        area_infos.append((p.get('area:highway'), int(float(p.get('layer') or 0)),
+                           poly, (min(xs), min(ys), max(xs), max(ys))))
+
+    def covered(cls, layer, e, n):
+        for acls, alayer, poly, (x0, y0, x1, y1) in area_infos:
+            if acls != cls or alayer != layer:
+                continue
+            if e < x0 or e > x1 or n < y0 or n > y1:
+                continue
+            if hf.point_in_poly(e, n, poly):
+                return True
+        return False
+
     for f in osm['features']:
         c = cls_of_osm_feature(f, buildings)
         if c is None:
@@ -167,6 +193,10 @@ def build_masks(mode, stride=1):
         g = f['geometry']
         if g['type'] == 'LineString':
             pts = [hf.wgs84_to_utm33(lat, lon) for lon, lat in g['coordinates']]
+            if c == 'road_line':
+                mid = pts[len(pts) // 2]
+                if covered(p.get('highway'), int(float(p.get('layer') or 0)), mid[0], mid[1]):
+                    continue  # suppressed: the area polygon represents this road
             w = pm.RAILWAY_WIDTH_M.get(p.get('railway'), 3.0) if c == 'railway' else pm.road_width(p)
             mark_line_h(ref[c], pts, w)
         else:

@@ -41,12 +41,35 @@ ROAD_WIDTH_M = {
 }
 LOW_TYPE_HEIGHT_M = {'garage': 3.0, 'garages': 3.0, 'shed': 2.5, 'shelter': 2.5}
 MIN_ROOF_M = 3.0
+# roof:shape -> parametric roof class. Berlin roofs are mostly untagged (=> flat);
+# saltbox/skillion/gambrel are approximated as gabled, hipped/mansard/dome as
+# pyramidal.
+ROOF_SHAPE_MAP = {
+    'gabled': 'gabled', 'saltbox': 'gabled', 'double_saltbox': 'gabled',
+    'quadruple_saltbox': 'gabled', 'skillion': 'gabled', 'gambrel': 'gabled',
+    'hipped': 'pyramidal', 'side_hipped': 'pyramidal', 'pyramidal': 'pyramidal',
+    'mansard': 'pyramidal', 'dome': 'pyramidal', 'round': 'pyramidal',
+}
+ROOF_PITCH_FACTOR = 0.35   # roof height ~= 0.35 x shorter footprint side (pitch ~35 deg)
+ROOF_HEIGHT_MIN_M = 1.5
+ROOF_HEIGHT_MAX_M = 8.0
 VIADUCT_DIFF_M = 1.0       # median masked DOM-DGM along the line for a viaduct
 VIADUCT_FRAC = 0.6         # fraction of samples that must be elevated
 VIADUCT_STD_M = 0.8        # median 3x3 local DOM std: a real viaduct deck is a flat
                            # plateau (std ~0.05), tree canopy is bumpy (std > 2)
 PIER_SPACING_M = 15.0
 INSET_M = 2.0              # interior inset for polygon medians
+# Deck (superstructure) thickness model, from bridge-design practice: solid RC
+# slab bridges run ~span/15..span/25 (0.6-1.1 m for 10-20 m), composite steel/
+# concrete highway decks are ~1.1-1.2 m total (250 mm slab + ~900 mm girder,
+# girder depth ~span/25..span/32), box girders ~span/15..span/20 (1.5-2.5 m for
+# 30-40 m). We take the crossed gap (shorter bbox side of the deck ring) as the
+# span and use span/15, clamped to [0.8, 2.5] m.
+DECK_SPAN_RATIO = 15.0
+DECK_MIN_M = 0.8
+DECK_MAX_M = 2.5
+UNDER_CLEARANCE_M = 5.0    # a line vertex this deep inside a bridge footprint means
+                           # the road passes under the deck, not onto it
 
 
 def load_grid_arr(name):
@@ -183,6 +206,27 @@ def smoothstep(t):
     return t * t * (3.0 - 2.0 * t)
 
 
+def line_crosses_ring(pts, poly):
+    """Number of intersections of the polyline with the closed ring - >= 2 means
+    the line passes THROUGH the polygon (e.g. a road under a bridge deck)."""
+    def seg_intersect(a, b, c, d):
+        def orient(p, q, r):
+            v = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+            return 0 if abs(v) < 1e-9 else (1 if v > 0 else -1)
+        o1, o2 = orient(a, b, c), orient(a, b, d)
+        o3, o4 = orient(c, d, a), orient(c, d, b)
+        return o1 != o2 and o3 != o4
+    closed = list(poly)
+    if closed[0] != closed[-1]:
+        closed.append(closed[0])
+    cnt = 0
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        for (e0, e1) in zip(closed, closed[1:]):
+            if seg_intersect((x0, y0), (x1, y1), e0, e1):
+                cnt += 1
+    return cnt
+
+
 def line_pts_utm(feature):
     return [hf.wgs84_to_utm33(lat, lon) for lon, lat in feature['geometry']['coordinates']]
 
@@ -213,7 +257,34 @@ def densify(pts, step=2.0):
     return out
 
 
-def fit_line(pts, props, dgm, dom, canyon, bindex, decks, obj_mask):
+def fit_line(pts, props, dgm, dom, canyon, bindex, decks, obj_mask, vcache=None):
+    """Classify one OSM line and fit its height profile. Elevated kinds
+    (bridge/ramp/viaduct) go through vcache keyed by the true vertex position,
+    so ways sharing an OSM node get identical heights there - connected roads
+    stay continuous (no jumps for cars driving the model).
+    Returns (kind, heights, info) or None if the line is not renderable."""
+    res = _fit_line(pts, props, dgm, dom, canyon, bindex, decks, obj_mask)
+    if res is None or vcache is None:
+        return res
+    kind, heights, info = res
+    if kind not in ('bridge', 'ramp', 'viaduct'):
+        return res
+    out = []
+    for (e, n), h in zip(pts, heights):
+        key = (round(e, 3), round(n, 3))
+        if key in vcache:
+            out.append(vcache[key])
+        else:
+            vcache[key] = h
+            out.append(h)
+    return kind, out, info
+
+
+def _fit_line(pts, props, dgm, dom, canyon, bindex, decks, obj_mask):
+    def ground_sample(e, n):
+        # inside a bridge footprint the raw DGM is not robust - canyon-filled
+        return sample(canyon, e, n) if bindex.contains(e, n, 0.0) else sample(dgm, e, n)
+
     """Classify one OSM line and fit its height profile.
     Returns (kind, heights, info) or None if the line is not renderable."""
     if not renderable(props):
@@ -237,7 +308,25 @@ def fit_line(pts, props, dgm, dom, canyon, bindex, decks, obj_mask):
             d = max(x for x in decks if x is not None)
         return 'bridge', [d] * len(pts), {'deck': d}
     if neg_layer(props):
-        return 'ground', [sample(canyon, e, n) for e, n in pts], {}
+        return 'ground', [ground_sample(e, n) for e, n in pts], {}
+    # passes UNDER a bridge deck: the line crosses the footprint boundary at
+    # least twice AND runs deep inside it (a mid-line vertex more than
+    # UNDER_CLEARANCE_M from the deck edge) - i.e. it traverses the cutting
+    # under the deck. The DOM there is the deck, so elevation tests would
+    # wrongly lift it - it stays on the canyon-filled ground, hollow under the
+    # deck. A ramp only enters at the abutment (shallow crossing, ends on the
+    # deck), so it stays a ramp candidate and continues over the deck.
+    if str(props.get('layer')) != '1':
+        under = False
+        for poly in bindex.polys:
+            if line_crosses_ring(pts, poly) < 2:
+                continue
+            if any(point_in_poly(e, n, poly) and dist_to_poly_edges(e, n, poly) > UNDER_CLEARANCE_M
+                   for e, n in pts):
+                under = True
+                break
+        if under:
+            return 'under', [ground_sample(e, n) for e, n in pts], {}
     # ramp: vehicular line that touches a bridge and is elevated in the masked DOM
     if vehicular and min(bindex.dist_outline(e, n, RAMP_RADIUS) for e, n in pts) <= TOUCH_RADIUS:
         elevated = any(
@@ -272,7 +361,7 @@ def fit_line(pts, props, dgm, dom, canyon, bindex, decks, obj_mask):
             # bridge (one vertex saw a spike) - it stays on the ground level
             if mid_diff is not None and mid_diff >= 1.0:
                 return 'ramp', heights, {'deck_end': deck, 'ground_end': ground, 'mid_dom_diff': mid_diff}
-            return 'ground', [sample(dgm, e, n) for e, n in pts], {'rejected_ramp_mid_diff': mid_diff}
+            return 'ground', [ground_sample(e, n) for e, n in pts], {'rejected_ramp_mid_diff': mid_diff}
     # viaduct: not tagged as a bridge, but the masked DOM along the line is a
     # sustained plateau above the DGM (S-Bahn viaducts, untagged elevated roads)
     samples = [p for p in densify(pts, 2.0) if in_grid(dom[0], p[0], p[1])]
@@ -293,7 +382,7 @@ def fit_line(pts, props, dgm, dom, canyon, bindex, decks, obj_mask):
         return 'viaduct', [plateau] * len(pts), {'plateau': plateau, 'plateau_diff': med,
                                                  'plateau_std': med_std}
     # ground: the DGM itself is the base layer - per-vertex DGM profile
-    return 'ground', [sample(dgm, e, n) for e, n in pts], {}
+    return 'ground', [ground_sample(e, n) for e, n in pts], {}
 
 
 def road_width(props):
@@ -361,7 +450,11 @@ def fit_area(rings, props, dgm, dom, canyon, bindex, decks, obj_mask):
                and dom_window_median(dom, e, n, mask=obj_mask) - sample(dgm, e, n) >= STRUCT_DIFF
                for e, n in pts_d):
             h = area_inset_dom_median(dom, poly, BRIDGE_BUFFER, mask=obj_mask)
-            return 'ramp', h, {'dom_median': h}
+            g, _ = poly_cells_median(dgm, poly, BRIDGE_BUFFER)
+            # validate against the tracked DOM-DGM level difference: a ramp area
+            # must actually be elevated, not merely touch a bridge
+            if h is not None and g is not None and h - g >= 0.8:
+                return 'ramp', h, {'dom_median': h}
     if vehicular:
         # viaduct / embankment: flat elevated plateau in the masked DOM
         h_hdr = dom[0]
@@ -415,8 +508,21 @@ def fit_building(ring_wgs84, props, dgm, dom, obj_mask):
         roof = base + height
     else:
         height = roof - base
+    shape = ROOF_SHAPE_MAP.get(props.get('roof:shape') or 'flat', 'flat')
+    roof_h = 0.0
+    if shape != 'flat':
+        try:
+            roof_h = float(str(props.get('roof:height')).replace(' m', ''))
+        except (TypeError, ValueError):
+            xs = [p[0] for p in poly]
+            ys = [p[1] for p in poly]
+            min_dim = min(max(xs) - min(xs), max(ys) - min(ys))
+            roof_h = max(ROOF_HEIGHT_MIN_M, min(ROOF_HEIGHT_MAX_M,
+                                               ROOF_PITCH_FACTOR * min_dim))
+    # the DOM median over a pitched roof is the mid-slope height: eave = roof -
+    # roof_h/2, ridge/apex = roof + roof_h/2 (kept consistent by the viewer)
     return {'base': base, 'roof': roof, 'height': height, 'fallback': fallback,
-            'n_cells': n_roof or 0}
+            'n_cells': n_roof or 0, 'roof_shape': shape, 'roof_height': roof_h}
 
 
 def to_local(poly):
@@ -456,10 +562,15 @@ def build_scene(mode='region'):
     def count(kind):
         metrics['counts'][kind] = metrics['counts'].get(kind, 0) + 1
 
-    # bridges: deck slab + piers down to the DGM
+    # bridges: extruded deck (hollow underneath) + piers down to the DGM
     for poly, deck in zip(bridge_polys, decks):
         if deck is None:
             continue
+        xs = [p[0] for p in poly]
+        ys = [p[1] for p in poly]
+        span_m = min(max(xs) - min(xs), max(ys) - min(ys))
+        thickness = max(DECK_MIN_M, min(DECK_MAX_M, span_m / DECK_SPAN_RATIO))
+        deck_bottom = deck - thickness
         piers = []
         acc = 0.0
         closed = poly + [poly[0]]
@@ -474,6 +585,7 @@ def build_scene(mode='region'):
                     piers.append([round(pe - BRIDGE_E, 2), round(BRIDGE_N - pn, 2),
                                   round(sample(dgm, pe, pn), 3)])
         prim = {'type': 'bridge', 'ring': to_local(poly), 'deck': round(deck, 3),
+                'deck_thickness': round(thickness, 3), 'deck_bottom': round(deck_bottom, 3),
                 'piers': piers}
         primitives.append(prim)
         count('bridge')
@@ -490,11 +602,39 @@ def build_scene(mode='region'):
                     v = dom[1][row * nc + col]
                     if v != h['nodata'] and not obj_mask[row * nc + col]:
                         devs.append(abs(v - deck))
-        metrics['bridges'].append({'deck': round(deck, 3), 'n_cells': n,
+        metrics['bridges'].append({'deck': round(deck, 3), 'deck_thickness': round(thickness, 3),
+                                   'deck_bottom': round(deck_bottom, 3), 'n_cells': n,
                                    'mad': round(median(devs), 3) if devs else None,
-                                   'clearance_m': round(deck - min(p[2] for p in piers), 3) if piers else None})
+                                   'clearance_m': round(deck_bottom - min(p[2] for p in piers), 3) if piers else None})
+
+    # area polygons by class+layer, for centerline suppression (same rule as the
+    # 2D viewer on main: a centerline covered by a same-type, same-layer
+    # area:highway polygon is not drawn separately - the area IS the road)
+    area_infos = []
+    for f in dedupe_areas(osm)['features']:
+        p = f['properties']
+        if 'area:highway' not in p:
+            continue
+        rings = [project_ring(r) for r in geojson_rings(f)]
+        if not rings:
+            continue
+        xs = [q[0] for q in rings[0]]
+        ys = [q[1] for q in rings[0]]
+        area_infos.append((p.get('area:highway'), int(float(p.get('layer') or 0)),
+                           rings[0], (min(xs), min(ys), max(xs), max(ys))))
+
+    def covered_by_area(cls, layer, e, n):
+        for acls, alayer, poly, (x0, y0, x1, y1) in area_infos:
+            if acls != cls or alayer != layer:
+                continue
+            if e < x0 or e > x1 or n < y0 or n > y1:
+                continue
+            if point_in_poly(e, n, poly):
+                return True
+        return False
 
     # lines: streets + railways with fitted height profiles
+    vcache = {}  # shared-vertex height cache for elevated kinds (continuity)
     for f in osm['features']:
         g = f['geometry']
         if g['type'] != 'LineString':
@@ -503,10 +643,16 @@ def build_scene(mode='region'):
         if not (props.get('highway') or props.get('railway')):
             continue
         pts = line_pts_utm(f)
-        res = fit_line(pts, props, dgm, dom, canyon, bindex, decks, surf_mask)
+        res = fit_line(pts, props, dgm, dom, canyon, bindex, decks, surf_mask, vcache)
         if res is None:
             continue
         kind, heights, info = res
+        if props.get('highway'):
+            mid = pts[len(pts) // 2]
+            if covered_by_area(props.get('highway'), int(float(props.get('layer') or 0)),
+                               mid[0], mid[1]):
+                count('suppressed_line')
+                continue
         is_rail = bool(props.get('railway'))
         cls = props.get('highway') or props.get('railway')
         width = RAILWAY_WIDTH_M.get(cls, 3.0) if is_rail else road_width(props)
@@ -585,6 +731,7 @@ def build_scene(mode='region'):
         prim = {'type': 'building', 'ring': to_local(project_ring(ring)),
                 'base': round(fit['base'], 3), 'roof': round(fit['roof'], 3),
                 'height': round(fit['height'], 3), 'fallback': fit['fallback'],
+                'roof_shape': fit['roof_shape'], 'roof_height': round(fit['roof_height'], 3),
                 'osm_id': props.get('osm_id')}
         if props.get('building_part'):
             prim['part'] = True
