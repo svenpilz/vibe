@@ -97,7 +97,7 @@ class TestParametricModelFit(unittest.TestCase):
         self.assertGreater(len(multi), 10, 'need shared vertices between elevated ways')
         for k, hs in multi.items():
             self.assertAlmostEqual(max(hs) - min(hs), 0.0, places=2,
-                                   f'shared vertex {k} has jumping heights {hs}')
+                                   msg=f'shared vertex {k} has jumping heights {hs}')
 
     def test_centerlines_suppressed_by_areas(self):
         self.assertGreater(self.metrics['counts'].get('suppressed_line', 0), 50,
